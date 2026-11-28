@@ -112,6 +112,21 @@ aside{overflow-y:auto;background:var(--surface);border-right:1px solid var(--gri
   .ctl input[type=search]{width:150px}
   .detail{width:calc(100% - 24px)}
 }
+/* ---- admin boundaries ---- */
+.adm-card{border:1px solid var(--grid);border-radius:10px;margin-bottom:10px;padding:8px 10px}
+.adm-card h3{margin:2px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-2)}
+.adm-row{display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer}
+.adm-row input{width:15px;height:15px;accent-color:var(--accent);margin:0}
+.adm-row .ln{width:22px;height:0;border-top-width:3px;border-top-style:solid}
+.adm-tbl{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;font-variant-numeric:tabular-nums}
+.adm-tbl th{font-weight:600;color:var(--ink-2);text-align:right;padding:3px 4px;border-bottom:1px solid var(--grid)}
+.adm-tbl th:first-child,.adm-tbl td:first-child{text-align:left}
+.adm-tbl td{text-align:right;padding:3px 4px}
+.adm-tbl tbody tr{cursor:pointer}.adm-tbl tbody tr:hover{background:var(--accent-wash)}
+.adm-lbl{background:none;border:0}
+.adm-lbl span{display:inline-block;transform:translate(-50%,-50%);white-space:nowrap;color:#fff;font-weight:700;text-shadow:0 0 3px #000,0 0 2px #000,0 0 6px #000;pointer-events:none}
+.adm-lbl.t span{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#ffd08a}
+.adm-lbl.v span{font-size:10px;font-weight:600;color:#c8f6ff}
 /* ---- sign-in ---- */
 .gate{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;background:var(--page);padding:24px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px))}
 .gate[hidden]{display:none!important}
@@ -158,6 +173,7 @@ aside{overflow-y:auto;background:var(--surface);border-right:1px solid var(--gri
   <div class="main">
     <aside id="side">
       <div class="note" id="coverage">Loading…</div>
+      <div class="adm-card" id="admin"></div>
       <div id="themes"></div>
     </aside>
     <div class="mapwrap">
@@ -180,11 +196,11 @@ const dist = m => m == null ? "–" : m < 1000 ? Math.round(m) + " m" : (m / 100
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const PROP = ["Plot", "Building", "Agricultural land"];
 
-let D = {}, map, RND, glLayer, ringLayer, polyLayer, polyById = new Map(), layers = {}, state = {active: null, on: new Set(), teh: "", exclAgri: true, salesBy: "n", valueBy: "prem", glview: "poly"}, loans = null;
+let D = {}, MPCOL = {}, ADM = {}, SVGTOP, admOn = new Set(["district"]), map, RND, glLayer, ringLayer, polyLayer, polyById = new Map(), layers = {}, state = {active: null, on: new Set(), teh: "", exclAgri: true, salesBy: "n", valueBy: "prem", glview: "poly", mpBy: "top"}, loans = null;
 
 async function load() {
-  const names = ["stats", "gl_polys", "guidelines", "registrations", "boundary", "builtup", "diversion", "roads", "pois", "bus", "water"];
-  const res = await Promise.all(names.map(n => fetch("data/" + n + ".json").then(r => r.json())));
+  const names = ["stats", "gl_polys", "masterplan", "tehsils", "villages", "guidelines", "registrations", "boundary", "builtup", "diversion", "roads", "pois", "bus", "water"];
+  const res = await Promise.all(names.map(n => fetch("data/" + n + ".json", {cache: "no-cache"}).then(r => r.json())));
   names.forEach((n, i) => D[n] = res[i]);
   D.gl = D.guidelines; D.glById = new Map(D.gl.map(g => [g.id, g]));
   D.regs = D.registrations.rows; // [doc, colony, cv, mv, prop]
@@ -204,15 +220,30 @@ function initMap() {
   map = L.map("map", {preferCanvas: true, zoomControl: true}).setView([22.72, 75.85], 10);
   base = BASES.sat().addTo(map);
   $("#basemap").onchange = e => { map.removeLayer(base); base = BASES[e.target.value]().addTo(map); drawGl(); };
-  const bnd = L.geoJSON(D.boundary, {style: {color: "#f5c400", weight: 2.5, fill: false, dashArray: "6 4"}, interactive: false}).addTo(map);
+  // admin boundaries + built-up change sit above the guideline shapes: own pane, SVG so clicks pass through
+  map.createPane("topPane").style.zIndex = 450;
+  SVGTOP = L.svg({pane: "topPane"});
+  const bnd = L.geoJSON(D.boundary, {renderer: SVGTOP, pane: "topPane", style: {color: "#f5c400", weight: 3.5, fill: false}, interactive: false}).addTo(map);
   map.fitBounds(bnd.getBounds(), {padding: [10, 10]});
+  const lbl = (lat, lon, txt, cls) => L.marker([lat, lon], {pane: "topPane", interactive: false, keyboard: false, icon: L.divIcon({className: "adm-lbl " + cls, html: `<span>${esc(txt)}</span>`, iconSize: null})});
+  ADM.district = bnd;
+  ADM.tehsil = L.layerGroup([
+    L.geoJSON(D.tehsils, {renderer: SVGTOP, pane: "topPane", interactive: false, style: {color: "#ff8a00", weight: 2.4, opacity: .95, fill: false, dashArray: "9 5"}}),
+    ...D.tehsils.features.map(f => lbl(f.properties.lat, f.properties.lon, f.properties.name, "t"))]);
+  ADM.village = L.geoJSON(D.villages, {renderer: SVGTOP, pane: "topPane", interactive: false,
+    style: f => ({color: f.properties.k === "W" ? "#9fe8ff" : "#00d0ff", weight: .9, opacity: .85, fill: false, dashArray: f.properties.k === "W" ? "3 3" : null})});
+  ADM.vlabels = L.layerGroup();
+  map.on("moveend zoomend", villageLabels);
   const canvas = RND = L.canvas({padding: .3}); // one shared canvas so every layer gets clicks
-  layers.builtup = L.geoJSON(D.builtup, {
-    style: f => ({color: f.properties.from === "Agriculture" ? css("--s8") : css("--s7"), weight: 1.5, fillOpacity: .55}),
+  // built-up change sits above the guideline shapes: its own pane, SVG so clicks still pass through to the shapes below
+  const svgTop = SVGTOP;
+  const buCol = f => f.from === "Agriculture" ? css("--s8") : css("--s7");
+  layers.builtup = L.geoJSON(D.builtup, {renderer: svgTop, pane: "topPane",
+    style: f => ({color: "#ffffff", weight: 1.5, fillColor: buCol(f.properties), fillOpacity: .85}),
     onEachFeature: (f, l) => l.bindTooltip(`<b>${f.properties.from} → ${f.properties.to}</b><br>${f1(f.properties.ha)} ha (2024→2025)`)
   });
-  // patches are tiny at district zoom: add a marker at each patch so they stay visible
-  L.geoJSON(D.builtup).eachLayer(l => { const p = l.feature.properties; L.circleMarker(l.getBounds().getCenter(), {radius: 6, weight: 2, color: p.from === "Agriculture" ? css("--s8") : css("--s7"), fill: false})
+  // patches are tiny at district zoom: a solid marker at each patch keeps them visible
+  L.geoJSON(D.builtup).eachLayer(l => { const p = l.feature.properties; L.circleMarker(l.getBounds().getCenter(), {renderer: svgTop, pane: "topPane", radius: 7, weight: 2, color: "#ffffff", fillColor: buCol(p), fillOpacity: 1})
     .bindTooltip(`<b>${p.from} → ${p.to}</b><br>${f1(p.ha)} ha (2024→2025)`).addTo(layers.builtup); });
   layers.diversion = L.geoJSON(D.diversion, {renderer: canvas,
     style: {color: css("--s3"), weight: .8, fillColor: css("--s3"), fillOpacity: .3},
@@ -235,6 +266,10 @@ function initMap() {
       l.bindTooltip(() => polyTip(f.properties), {sticky: true});
       l.on("click", () => { const g = D.glById.get(f.properties.id); g ? openDetail(g) : openPolyDetail(f.properties); });
     }}).addTo(map);
+  map.createPane("mpPane").style.zIndex = 350;
+  MPCOL = Object.fromEntries(D.stats.masterplan.groups.map(x => [x.g, x.c]));
+  layers.masterplan = L.geoJSON(D.masterplan, {renderer: L.canvas({pane: "mpPane", padding: .3}), interactive: false,
+    style: f => ({color: f.properties.c, weight: .3, opacity: .7, fillColor: f.properties.c, fillOpacity: .5})});
   ringLayer = L.layerGroup().addTo(map);
   glLayer = L.layerGroup().addTo(map);
 }
@@ -252,17 +287,27 @@ const ENC = {
   diversion: {title: "Diverted settlement area within 1 km (ha)", v: g => g.div_ha, seq: true, zero: "No diversion nearby"},
   poi: {title: "Points of interest within 1 km", v: g => g.poi_n, seq: true, zero: "No POIs mapped"},
   sales: {title: () => state.salesBy === "n" ? "Registrations (count)" : "% registered >1% above guideline value", v: g => state.salesBy === "n" ? salesN(g) : shareAbove(g), seq: true, zero: "None"},
-  value: {title: () => state.valueBy === "ltv" ? "Loan ÷ consideration (median)" : "Consideration vs guideline market value", v: g => state.valueBy === "ltv" ? (loans?.byGl.get(g.id)?.ltv ?? null) : prem(g), div: state => state.valueBy !== "ltv"},
+  value: {title: () => ({ltv: "Loan ÷ consideration (median)", lmv: "Loan ÷ market value (median)"})[state.valueBy] || "Consideration vs guideline market value",
+    v: g => state.valueBy === "ltv" ? (loans?.byGl.get(g.id)?.ltv ?? null) : state.valueBy === "lmv" ? (loans?.byGl.get(g.id)?.lmv != null ? 100 * loans.byGl.get(g.id).lmv : null) : prem(g),
+    div: state => state.valueBy !== "ltv",
+    divBrk: () => state.valueBy === "lmv" ? [60, 80, 100, 120] : null,
+    divLabels: () => state.valueBy === "lmv" ? ["≤ 60% of market value", "60–80%", "80–100%", "100–120% (loan above MV)", "> 120% (loan above MV)"] : null},
+  masterplan: {title: () => ({top: "Dominant Master Plan land use", res: "% planned residential", com: "% planned commercial + mixed", ind: "% planned industrial"})[state.mpBy],
+    v: g => g.mp == null ? null : state.mpBy === "top" ? g.mp_top : mpShare(g.mp, state.mpBy), cat: () => state.mpBy === "top", fixed: [10, 25, 50, 75], zero: "Outside Master Plan / 0%"},
   access: {title: "Accessibility score (0–100)", v: g => g.acc, seq: true, fixed: [20, 40, 60, 80], zero: "0"},
 };
 const salesN = g => state.exclAgri ? g.n - g.n_agri : g.n;
 const shareAbove = g => { const t = g.n - g.n_agri; return t ? 100 * g.n_above / t : null; };
 const prem = g => { const c = state.exclAgri ? g.cv_na : g.cv, m = state.exclAgri ? g.mv_na : g.mv; return m ? 100 * (c / m - 1) : null; };
 const PREM_BRK = [-10, -1, 1, 10];
+const MP_KEYS = {res: ["Residential (existing)", "Residential (proposed)"], com: ["Commercial", "Mixed use"], ind: ["Industrial"]};
+const mpShare = (mp, k) => MP_KEYS[k].reduce((a, g) => a + (mp[g] || 0), 0);
+const isCat = enc => enc && (typeof enc.cat === "function" ? enc.cat() : enc.cat);
 function colorFor(enc, val, brk) {
   if (val == null) return null;
+  if (isCat(enc)) return MPCOL[val] || null;
   const isDiv = typeof enc.div === "function" ? enc.div(state) : enc.div;
-  if (isDiv) { let i = 0; while (i < 4 && val > PREM_BRK[i]) i++; return css(DIV[i]); }
+  if (isDiv) { const B = (enc.divBrk && enc.divBrk()) || PREM_BRK; let i = 0; while (i < 4 && val > B[i]) i++; return css(DIV[i]); }
   if (val <= 0) return null;
   let i = 0; while (i < 4 && val > brk[i]) i++; return css(SEQ[i]);
 }
@@ -306,6 +351,7 @@ function restylePolys(enc, brk, show) {
     let fill = null, fo = .04;
     if (g && enc) { fill = colorFor(enc, enc.v(g), brk); fo = fill ? .72 : .08; }
     else if (g) { fill = css("--seq3"); fo = .35; }
+    if (state.active === "masterplan" && state.mpBy === "top") fo = 0; // let the zones underneath show; outline only
     l.setStyle({color: line, weight: .6, opacity: onSat ? .55 : .45, fillColor: fill || line, fillOpacity: fo});
   });
 }
@@ -313,8 +359,9 @@ function polyTip(p) {
   const g = D.glById.get(p.id), enc = ENC[state.active];
   let v = "";
   if (g && enc) { const val = enc.v(g), isDiv = typeof enc.div === "function" ? enc.div(state) : enc.div;
-    v = `<br>${esc(typeof enc.title === "function" ? enc.title() : enc.title)}: <b>${val == null ? "–" : f1(val)}${isDiv ? "%" : ""}</b>`; }
+    v = `<br>${esc(typeof enc.title === "function" ? enc.title() : enc.title)}: <b>${val == null ? "–" : typeof val === "string" ? esc(val) : f1(val) + (isDiv || state.active === "masterplan" ? "%" : "")}</b>`; }
   return `<b>${esc(p.n)}</b><br>${esc(g ? g.teh : p.t)} · ${g ? salesN(g) + " regs" : "no registrations in report"}${v}
+${p.mp_top ? `<br>Master Plan: <b>${esc(p.mp_top)}</b>` : ""}
     <br><span class="small">Plot ₹/m² — Res ${rupee(p.r_res)} · Com ${rupee(p.r_com)} · Ind ${rupee(p.r_ind)}</span>`;
 }
 function ratesHtml(r) {
@@ -322,6 +369,11 @@ function ratesHtml(r) {
   const rows = [["Residential plot (₹/m²)", rupee(r.r_res)], ["Commercial plot (₹/m²)", rupee(r.r_com)], ["Industrial plot (₹/m²)", rupee(r.r_ind)],
     ["RCC building (₹/m²)", rupee(r.r_rcc)], ["Shop (₹/m²)", rupee(r.r_shop)], ["Agricultural, irrigated (₹/ha)", rupee(r.r_agi)], ["Agricultural, unirrigated (₹/ha)", rupee(r.r_agu)]];
   return `<div class="sec">Guideline rates 2025–26</div><dl class="dl">${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>`;
+}
+function mpHtml(r) {
+  if (!r.mp || !Object.keys(r.mp).length) return r.mp ? `<div class="sec">Master Plan land use</div><div class="small">Outside the Master Plan planning area.</div>` : "";
+  const rows = Object.entries(r.mp).sort((a, b) => b[1] - a[1]);
+  return `<div class="sec">Master Plan land use (share of guideline area)</div>` + bars(rows.map(([g, v]) => ({l: g, v, t: f1(v) + "%", c: MPCOL[g]})));
 }
 function highlightPoly(id) {
   const pl = polyById.get(id);
@@ -331,7 +383,7 @@ function openPolyDetail(p) {
   ringLayer.clearLayers(); highlightPoly(p.id);
   $("#d-title").textContent = p.n;
   $("#d-sub").innerHTML = `${esc(p.t)} · Guideline ID ${p.id} · ${f1(p.ha)} ha`;
-  $("#d-body").innerHTML = `<span class="pill">Guideline boundary (GL 2025-26)</span><div class="small" style="margin-top:8px">No registrations for this guideline location in the sales report.</div>` + ratesHtml({...p});
+  $("#d-body").innerHTML = `<span class="pill">Guideline boundary (GL 2025-26)</span><div class="small" style="margin-top:8px">No registrations for this guideline location in the sales report.</div>` + ratesHtml({...p}) + mpHtml(p);
   $("#detail").classList.add("open");
 }
 function drawLegend(enc, brk, isDiv) {
@@ -342,16 +394,19 @@ function drawLegend(enc, brk, isDiv) {
   } else {
     const t = typeof enc.title === "function" ? enc.title() : enc.title;
     h = `<h4>${esc(t)}</h4>`;
-    if (isDiv) {
-      const labs = ["< −10% (below GV)", "−10 to −1%", "≈ at guideline value", "+1 to +10%", "> +10% (above GV)"];
+    if (isCat(enc)) {
+      h += D.stats.masterplan.groups.filter(x => x.ha > 50).map(x => `<div class="row"><span class="sw" style="background:${x.c}"></span>${esc(x.g)}</div>`).join("");
+      h += `<div class="small" style="margin-top:4px">Zones use the Master Plan's own colours. Guideline boundaries are outlined in white; hover one for its land-use mix.</div>`;
+    } else if (isDiv) {
+      const labs = (enc.divLabels && enc.divLabels()) || ["< −10% (below GV)", "−10 to −1%", "≈ at guideline value", "+1 to +10%", "> +10% (above GV)"];
       h += DIV.map((c, i) => `<div class="row"><span class="sw swc" style="background:${css(c)}"></span>${labs[i]}</div>`).join("");
     } else {
       const lo = [0, ...brk], hi = [...brk, null];
       h += SEQ.map((c, i) => `<div class="row"><span class="sw swc" style="background:${css(c)}"></span>${hi[i] == null ? "> " + f1(lo[i]) : f1(lo[i]) + " – " + f1(hi[i])}</div>`).join("");
       h += `<div class="row"><span class="sw swc" style="background:${css("--surface-2")};border:1px solid ${css("--muted")}"></span>${enc.zero || "No data"}</div>`;
     }
-    h += `<div class="small" style="margin-top:4px">${state.glview === "poly" ? "Filled shapes are guideline boundaries; circles are locations without a boundary (sized by registrations)." : "Circle size = registrations."} Click one for its full profile.</div>`;
-    if (state.active === "builtup") h += `<div class="row" style="margin-top:6px"><span class="sw" style="background:${css("--s8")}"></span>Agriculture → Built-up</div><div class="row"><span class="sw" style="background:${css("--s7")}"></span>Wasteland → Built-up</div>`;
+    if (!isCat(enc)) h += `<div class="small" style="margin-top:4px">${state.glview === "poly" ? "Filled shapes are guideline boundaries; circles are locations without a boundary (sized by registrations)." : "Circle size = registrations."} Click one for its full profile.</div>`;
+    if (state.active === "builtup") h += `<div class="row" style="margin-top:6px"><span class="sw swc" style="background:${css("--s8")};box-shadow:0 0 0 2px #fff"></span>Agriculture → Built-up (${D.stats.builtup.n_by_from.Agriculture || 0} patches)</div><div class="row"><span class="sw swc" style="background:${css("--s7")};box-shadow:0 0 0 2px #fff"></span>Wasteland → Built-up (${D.stats.builtup.n_by_from.Wasteland || 0} patches)</div>`;
     if (state.active === "diversion") h += `<div class="row" style="margin-top:6px"><span class="sw" style="background:${css("--s3")}"></span>Diverted settlement parcel</div>`;
     if (state.active === "poi") h += `<div class="row" style="margin-top:6px"><span class="sw swc" style="background:${css("--s1")}"></span>Health</div><div class="row"><span class="sw swc" style="background:${css("--s2")}"></span>Education</div><div class="row"><span class="sw swc" style="background:${css("--s3")}"></span>Bank, govt, market, religious, transport</div><div class="row"><span class="sw swc" style="border:1.5px solid ${css("--ink-2")}"></span>Gram Panchayat HQ</div>`;
     if (state.active === "access") h += `<div class="row" style="margin-top:6px"><span class="sw" style="background:${css("--s2")};height:3px"></span>Highway / primary / secondary road</div><div class="row"><span class="sw swc" style="background:${css("--s7")}"></span>Bus stop / station</div><div class="row"><span class="sw swc" style="background:${css("--s3")}"></span>Water body / supply</div>`;
@@ -437,9 +492,26 @@ const THEMES = [
     if (loans) {
       const L_ = loans.rows.filter(x => (!state.teh || D.glById.get(x.colony).teh === state.teh) && !(state.exclAgri && x.prop === 2));
       const tl = L_.reduce((a, x) => a + x.loan, 0), tc = L_.reduce((a, x) => a + x.cv, 0), tm = L_.reduce((a, x) => a + x.mv, 0);
-      loanHtml = `<div class="kpis">${kpi(fmt(L_.length), "Registrations with a loan")}${kpi(cr(tl), "Total loan amount")}${kpi(pct(tl, tc), "Loan ÷ consideration")}${kpi(pct(tl, tm), "Loan ÷ guideline market value")}</div>
+      // market value vs loan check: a loan above the guideline market value is a risk flag
+      const withMv = L_.filter(x => x.mv > 0);
+      const overMv = withMv.filter(x => x.loan > x.mv), overCv = L_.filter(x => x.cv > 0 && x.loan > x.cv);
+      const LB = [["≤ 60%", 0, .6], ["60–80%", .6, .8], ["80–100%", .8, 1], ["100–120%", 1, 1.2], ["> 120%", 1.2, 1e9]];
+      const lbC = ["--div-neg2", "--div-neg1", "--div-mid", "--div-pos1", "--div-pos2"];
+      const lmvBins = LB.map(([l, a, b], i) => ({l, v: withMv.filter(x => x.loan / x.mv > a && x.loan / x.mv <= b).length, c: css(lbC[i])}));
+      const glOver = new Map(); overMv.forEach(x => glOver.set(x.colony, (glOver.get(x.colony) || 0) + 1));
+      const topGl = [...glOver].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => ({...D.glById.get(id), _n: n}));
+      const worst = [...overMv].sort((a, b) => b.loan / b.mv - a.loan / a.mv).slice(0, 8);
+      const chip = (k, l) => `<span class="chip ${state.valueBy === k ? "on" : ""}" data-act="vb-${k}">${l}</span>`;
+      loanHtml = `<div class="kpis">${kpi(fmt(L_.length), "Registrations with a loan")}${kpi(cr(tl), "Total loan amount")}${kpi(pct(tl, tm), "Loan ÷ market value")}${kpi(pct(tl, tc), "Loan ÷ consideration")}</div>
         <div class="small">${fmt(loans.unmatched)} loan rows did not match a document number.</div>
-        <div class="opt"><span class="small" style="align-self:center">Colour map by</span><span class="chip ${state.valueBy === "prem" ? "on" : ""}" data-act="vb-prem">Consideration vs GV</span><span class="chip ${state.valueBy === "ltv" ? "on" : ""}" data-act="vb-ltv">Loan ÷ consideration</span></div>`;
+        <div class="opt"><span class="small" style="align-self:center">Colour map by</span>${chip("lmv", "Loan ÷ market value")}${chip("ltv", "Loan ÷ consideration")}${chip("prem", "Consideration vs GV")}</div>
+        <div class="sec">Market value vs loan value</div>
+        <div class="kpis">${kpi(`<span style="color:var(--bad)">${fmt(overMv.length)}</span>`, `Loans above market value (${pct(overMv.length, withMv.length)})`)}${kpi(fmt(overCv.length), `Loans above consideration (${pct(overCv.length, L_.length)})`)}</div>
+        ${bars(lmvBins.map(b => ({...b, t: fmt(b.v) + " · " + pct(b.v, withMv.length)})))}
+        ${topGl.length ? `<div class="sec">Guideline locations with most loans above market value</div>${glList(topGl, g => fmt(g._n) + " loans")}` : ""}
+        ${worst.length ? `<div class="sec">Largest loan-to-market-value cases</div><div style="overflow-x:auto"><table class="adm-tbl"><thead><tr><th>Document</th><th>Loan</th><th>Market value</th><th>Loan ÷ MV</th></tr></thead><tbody>
+          ${worst.map(x => `<tr data-gl="${x.colony}" title="${esc(D.glById.get(x.colony)?.name || "")}"><td>${esc(x.doc)}</td><td>${cr(x.loan)}</td><td>${cr(x.mv)}</td><td style="color:var(--bad)">${(100 * x.loan / x.mv).toFixed(0)}%</td></tr>`).join("")}
+          </tbody></table></div><div class="small">Click a row to open its guideline location.</div>` : `<div class="small">No loan exceeds the guideline market value.</div>`}`;
     } else {
       loanHtml = `<div class="warn">No loan data was in the supplied files. Upload a CSV with columns <code>doc_num</code> and <code>loan_amount</code> to join loans to registrations.</div>`;
     }
@@ -449,6 +521,21 @@ const THEMES = [
     <div class="sec">Guideline rate revision (median of colonies)</div><div class="small">avg_col_per median: <b>${f1(D.stats.value.gr_chg_median)}%</b> across ${fmt(D.stats.sales.colonies)} colonies</div>
     <div class="sec">Loans</div>${loanHtml}
     <label class="chip" style="display:inline-block;margin-top:4px">Upload loan CSV…<input type="file" accept=".csv,text/csv" id="loanfile" hidden></label>`;
+  }},
+  {key: "masterplan", t: "Master Plan land use", src: "Indore Master Plan, planning area", body() {
+    const s = D.stats.masterplan, tot = s.ha;
+    const grp = s.groups.filter(x => x.ha > 0);
+    const regRows = grp.filter(x => s.regs[x.g]).map(x => ({l: x.g, v: s.regs[x.g].n_na, c: x.c}));
+    const premRows = grp.filter(x => s.regs[x.g] && s.regs[x.g].n >= 100).map(x => { const r = s.regs[x.g]; const v = 100 * (r.cv / r.mv - 1); return {l: x.g, v: Math.max(v, 0), t: (v >= 0 ? "+" : "") + v.toFixed(1) + "%", c: x.c}; });
+    const plannedDev = ["Residential (existing)", "Residential (proposed)", "Commercial", "Mixed use", "Industrial"].reduce((a, g) => a + (grp.find(x => x.g === g)?.ha || 0), 0);
+    const chip = (k, l) => `<span class="chip ${state.mpBy === k ? "on" : ""}" data-act="mp-${k}">${l}</span>`;
+    return `<div class="opt"><span class="small" style="align-self:center">Colour map by</span>${chip("top", "Dominant use")}${chip("res", "% Residential")}${chip("com", "% Commercial")}${chip("ind", "% Industrial")}</div>
+    <div class="kpis">${kpi(fmt(tot) + " ha", "Planning area mapped")}${kpi(fmt(s.zones), "Land-use zones")}${kpi(pct(plannedDev, tot), "Zoned residential / commercial / industrial")}${kpi(fmt(s.gl_in_plan), "Guideline boundaries in plan")}</div>
+    <div class="sec">Planning area by land use</div>${bars(grp.sort((a, b) => b.ha - a.ha).map(x => ({l: x.g, v: x.ha, t: fmt(x.ha) + " ha", c: x.c})))}
+    <div class="sec">Registrations by planned use (plot + building)</div>${bars(regRows.sort((a, b) => b.v - a.v))}
+    <div class="small">${fmt(s.regs_in_plan)} registrations fall in guideline locations inside the plan; each is counted under its location's dominant use.</div>
+    <div class="sec">Consideration above guideline value, by planned use</div>${bars(premRows.sort((a, b) => b.v - a.v))}
+    ${tehNote()}`;
   }},
   {key: "access", t: "Accessibility: roads, bus, water", src: "Road layer + OSM", body() {
     const s = D.stats.access, gls = visibleGl();
@@ -477,6 +564,45 @@ function toggleTheme(k, force) {
   else { state.on.delete(k); layers[k] && map.removeLayer(layers[k]); if (state.active === k) state.active = [...state.on].pop() || null; }
   glLayer.eachLayer(() => {}); renderThemes(); drawGl(); glLayer.bringToFront?.();
 }
+/* ---------------- admin boundaries panel ---------------- */
+function villageLabels() {
+  ADM.vlabels.clearLayers();
+  if (!admOn.has("village") || map.getZoom() < 13) return;
+  const b = map.getBounds().pad(.1);
+  const vis = D.villages.features.filter(f => b.contains([f.properties.lat, f.properties.lon])).slice(0, 250);
+  for (const f of vis) ADM.vlabels.addLayer(L.marker([f.properties.lat, f.properties.lon], {pane: "topPane", interactive: false, keyboard: false,
+    icon: L.divIcon({className: "adm-lbl v", html: `<span>${esc(f.properties.n)}</span>`, iconSize: null})}));
+}
+function renderAdmin() {
+  const a = D.stats.admin;
+  const row = (k, label, col, dash) => `<label class="adm-row"><input type="checkbox" data-adm="${k}" ${admOn.has(k) ? "checked" : ""}><span class="ln" style="border-top-color:${col};border-top-style:${dash ? "dashed" : "solid"}"></span>${label}</label>`;
+  let h = `<h3>Administrative boundaries</h3>
+    ${row("district", "District", "#f5c400")}
+    ${row("tehsil", `Tehsils <span class="small">(${a.tehsils.length})</span>`, "#ff8a00", true)}
+    ${row("village", `Villages &amp; wards <span class="small">(${fmt(a.villages)} villages, ${fmt(a.wards)} wards)</span>`, "#00d0ff")}`;
+  if (admOn.has("tehsil")) {
+    h += `<table class="adm-tbl"><thead><tr><th>Tehsil</th><th>Villages</th><th>Guideline loc.</th><th>Regs</th></tr></thead><tbody>
+      ${[...a.tehsils].sort((x, y) => y.regs - x.regs).map(t => `<tr data-teh="${esc(t.name)}"><td>${esc(t.name)}</td><td>${fmt(t.vill)}</td><td>${fmt(t.gl)}</td><td>${fmt(t.regs)}</td></tr>`).join("")}
+      </tbody></table><div class="small" style="margin-top:4px">Click a tehsil to zoom to it and filter the dashboard.</div>`;
+  }
+  if (admOn.has("village")) h += `<div class="small" style="margin-top:4px">Village names appear when you zoom in closer.</div>`;
+  h += `<div class="small" style="margin-top:4px">Tehsil, village and ward lines are merged from the GL 2025-26 guideline boundaries (they cover ${fmt(a.cover_km2)} of 3,907 km²), so small gaps can appear.</div>`;
+  $("#admin").innerHTML = h;
+}
+$("#admin").addEventListener("change", e => {
+  const k = e.target.dataset.adm; if (!k) return;
+  e.target.checked ? admOn.add(k) : admOn.delete(k);
+  e.target.checked ? ADM[k].addTo(map) : map.removeLayer(ADM[k]);
+  if (k === "village") { e.target.checked ? ADM.vlabels.addTo(map) : map.removeLayer(ADM.vlabels); villageLabels(); }
+  renderAdmin();
+});
+$("#admin").addEventListener("click", e => {
+  const tr = e.target.closest("[data-teh]"); if (!tr) return;
+  const name = tr.dataset.teh, f = D.tehsils.features.find(x => x.properties.name === name);
+  if (f) map.fitBounds(L.geoJSON(f).getBounds(), {padding: [20, 20]});
+  const opt = [...$("#teh").options].find(o => o.value.toLowerCase() === name.toLowerCase());
+  if (opt) { $("#teh").value = opt.value; state.teh = opt.value; renderThemes(); drawGl(); }
+});
 $("#themes").addEventListener("click", e => {
   const li = e.target.closest("[data-gl]"); if (li) { const g = D.glById.get(+li.dataset.gl); openDetail(g, true); return; }
   const chip = e.target.closest("[data-act]");
@@ -484,7 +610,8 @@ $("#themes").addEventListener("click", e => {
     const a = chip.dataset.act;
     if (a === "agri") state.exclAgri = !state.exclAgri;
     if (a === "sb-n") state.salesBy = "n"; if (a === "sb-pct") state.salesBy = "pct";
-    if (a === "vb-prem") state.valueBy = "prem"; if (a === "vb-ltv") state.valueBy = "ltv";
+    if (a.startsWith("mp-")) state.mpBy = a.slice(3);
+    if (a === "vb-prem") state.valueBy = "prem"; if (a === "vb-ltv") state.valueBy = "ltv"; if (a === "vb-lmv") state.valueBy = "lmv";
     renderThemes(); drawGl(); return;
   }
   const th = e.target.closest(".th"); if (!th) return;
@@ -511,9 +638,10 @@ function readLoans(file) {
       rows.push({doc: r[0], colony: r[1], cv: r[2], mv: r[3], prop: r[4], loan});
     }
     const byGl = new Map();
-    for (const x of rows) { if (!byGl.has(x.colony)) byGl.set(x.colony, []); byGl.get(x.colony).push(x.cv ? x.loan / x.cv : null); }
-    for (const [k, arr] of byGl) { const v = arr.filter(a => a != null).sort((a, b) => a - b); byGl.set(k, {n: arr.length, ltv: v.length ? v[v.length >> 1] : null}); }
-    loans = {rows, unmatched, byGl}; state.valueBy = "ltv";
+    const med = a => { const v = a.filter(x => x != null).sort((p, q) => p - q); return v.length ? v[v.length >> 1] : null; };
+    for (const x of rows) { if (!byGl.has(x.colony)) byGl.set(x.colony, []); byGl.get(x.colony).push(x); }
+    for (const [k, arr] of byGl) byGl.set(k, {n: arr.length, ltv: med(arr.map(x => x.cv ? x.loan / x.cv : null)), lmv: med(arr.map(x => x.mv ? x.loan / x.mv : null)), over: arr.filter(x => x.mv > 0 && x.loan > x.mv).length});
+    loans = {rows, unmatched, byGl}; state.valueBy = "lmv";
     renderThemes(); drawGl();
   };
   fr.readAsText(file);
@@ -532,7 +660,7 @@ function openDetail(g, fly) {
     ringLayer.addLayer(L.circle([g.lat, g.lon], {radius: 1000, color: css("--accent"), weight: 1.5, fill: false, dashArray: "4 4", interactive: false}));
     ringLayer.addLayer(L.circle([g.lat, g.lon], {radius: 2000, color: css("--muted"), weight: 1, fill: false, dashArray: "2 6", interactive: false}));
   }
-  h += ratesHtml(g);
+  h += ratesHtml(g) + mpHtml(g);
   if (g.gl_ha) h += `<div class="small">Guideline area: ${f1(g.gl_ha)} ha</div>`;
   const tot = g.n - g.n_agri;
   const sec = (n, t, body) => `<div class="sec">${n}. ${t}</div>${body}`;
@@ -544,7 +672,7 @@ function openDetail(g, fly) {
   }
   h += sec(4, "Sales / registrations", dl([["Total registrations", fmt(g.n)], ["Plot / Building / Agri", `${g.n_plot} / ${g.n_bldg} / ${g.n_agri}`], [">1% above guideline value (plot+bldg)", `${g.n_above} (${pct(g.n_above, tot)})`], [">1% below guideline value", `${g.n_below} (${pct(g.n_below, tot)})`]]));
   const L_ = loans?.byGl.get(g.id);
-  h += sec(5, "Consideration, guideline value & loans", dl([["Consideration (all)", cr(g.cv)], ["Guideline market value (all)", cr(g.mv)], ["Consideration vs GV", (g.mv ? ((g.cv / g.mv - 1) * 100).toFixed(1) : "–") + "%"], ["Median premium per deed", g.prem_med == null ? "–" : f1(g.prem_med) + "%"], ["Guideline rate revision (avg_col_per)", f1(g.gr_chg) + "%"], ["Loans matched", L_ ? `${L_.n} · median ${(L_.ltv * 100).toFixed(0)}% of consideration` : (loans ? "0" : "no loan file loaded")]]));
+  h += sec(5, "Consideration, guideline value & loans", dl([["Consideration (all)", cr(g.cv)], ["Guideline market value (all)", cr(g.mv)], ["Consideration vs GV", (g.mv ? ((g.cv / g.mv - 1) * 100).toFixed(1) : "–") + "%"], ["Median premium per deed", g.prem_med == null ? "–" : f1(g.prem_med) + "%"], ["Guideline rate revision (avg_col_per)", f1(g.gr_chg) + "%"], ["Loans matched", L_ ? fmt(L_.n) : (loans ? "0" : "no loan file loaded")], ...(L_ ? [["Median loan ÷ market value", L_.lmv == null ? "–" : (L_.lmv * 100).toFixed(0) + "%"], ["Median loan ÷ consideration", L_.ltv == null ? "–" : (L_.ltv * 100).toFixed(0) + "%"], ["Loans above market value", `<span style="color:var(--bad)">${fmt(L_.over)}</span>`]] : [])]));
   if (g.lat != null) h += sec(6, "Accessibility", dl([["Score", `<b>${g.acc}</b>/100`], ["Nearest major road", dist(g.d_major)], ["Nearest any road", dist(g.d_road)], ["Road length within 1 km", f1(g.road_km) + " km"], ["Nearest bus stop", dist(g.d_bus)], ["Nearest water source", dist(g.d_water)]]));
   $("#d-body").innerHTML = h;
   $("#detail").classList.add("open");
@@ -586,7 +714,7 @@ if (store.get("atlas-user")) enter(store.get("atlas-user")); else $("#g-email").
 
 async function start() {
   try { await load(); } catch (e) { $("#loading").textContent = "Could not load data/*.json — open this page through a local web server (see README)."; return; }
-  initMap(); initControls(); renderThemes(); drawGl();
+  initMap(); initControls(); renderAdmin(); renderThemes(); drawGl();
   $("#loading").remove();
 }
 </script>
