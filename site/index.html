@@ -126,6 +126,7 @@ aside{overflow-y:auto;background:var(--surface);border-right:1px solid var(--gri
 .adm-lbl{background:none;border:0}
 .adm-lbl span{display:inline-block;transform:translate(-50%,-50%);white-space:nowrap;color:#fff;font-weight:700;text-shadow:0 0 3px #000,0 0 2px #000,0 0 6px #000;pointer-events:none}
 .adm-lbl.t span{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#ffd08a}
+.adm-lbl.s span{font-size:12px;letter-spacing:.03em;color:#ffb3d6}
 .adm-lbl.v span{font-size:10px;font-weight:600;color:#c8f6ff}
 /* ---- sign-in ---- */
 .gate{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;background:var(--page);padding:24px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px))}
@@ -199,7 +200,7 @@ const PROP = ["Plot", "Building", "Agricultural land"];
 let D = {}, MPCOL = {}, ADM = {}, SVGTOP, admOn = new Set(["district"]), map, RND, glLayer, ringLayer, polyLayer, polyById = new Map(), layers = {}, state = {active: null, on: new Set(), teh: "", exclAgri: true, salesBy: "n", valueBy: "prem", glview: "poly", mpBy: "top"}, loans = null;
 
 async function load() {
-  const names = ["stats", "gl_polys", "masterplan", "tehsils", "villages", "guidelines", "registrations", "boundary", "builtup", "diversion", "roads", "pois", "bus", "water"];
+  const names = ["stats", "gl_polys", "masterplan", "tehsils", "villages", "guidelines", "registrations", "boundary", "builtup", "diversion", "roads", "pois", "bus", "water", "sro"];
   const res = await Promise.all(names.map(n => fetch("data/" + n + ".json", {cache: "no-cache"}).then(r => r.json())));
   names.forEach((n, i) => D[n] = res[i]);
   D.gl = D.guidelines; D.glById = new Map(D.gl.map(g => [g.id, g]));
@@ -230,6 +231,9 @@ function initMap() {
   ADM.tehsil = L.layerGroup([
     L.geoJSON(D.tehsils, {renderer: SVGTOP, pane: "topPane", interactive: false, style: {color: "#ff8a00", weight: 2.4, opacity: .95, fill: false, dashArray: "9 5"}}),
     ...D.tehsils.features.map(f => lbl(f.properties.lat, f.properties.lon, f.properties.name, "t"))]);
+  ADM.sro = L.layerGroup([
+    L.geoJSON(D.sro, {renderer: SVGTOP, pane: "topPane", interactive: false, style: {color: "#ff3d9a", weight: 3, opacity: .95, fill: false, dashArray: "2 6", lineCap: "round"}}),
+    ...D.sro.features.map(f => lbl(f.properties.lat, f.properties.lon, "SRO " + f.properties.name, "s"))]);
   ADM.village = L.geoJSON(D.villages, {renderer: SVGTOP, pane: "topPane", interactive: false,
     style: f => ({color: f.properties.k === "W" ? "#9fe8ff" : "#00d0ff", weight: .9, opacity: .85, fill: false, dashArray: f.properties.k === "W" ? "3 3" : null})});
   ADM.vlabels = L.layerGroup();
@@ -579,14 +583,20 @@ function renderAdmin() {
   let h = `<h3>Administrative boundaries</h3>
     ${row("district", "District", "#f5c400")}
     ${row("tehsil", `Tehsils <span class="small">(${a.tehsils.length})</span>`, "#ff8a00", true)}
+    ${row("sro", `Sub-Registrar offices (SRO) <span class="small">(${a.sro.length})</span>`, "#ff3d9a", true)}
     ${row("village", `Villages &amp; wards <span class="small">(${fmt(a.villages)} villages, ${fmt(a.wards)} wards)</span>`, "#00d0ff")}`;
   if (admOn.has("tehsil")) {
     h += `<table class="adm-tbl"><thead><tr><th>Tehsil</th><th>Villages</th><th>Guideline loc.</th><th>Regs</th></tr></thead><tbody>
       ${[...a.tehsils].sort((x, y) => y.regs - x.regs).map(t => `<tr data-teh="${esc(t.name)}"><td>${esc(t.name)}</td><td>${fmt(t.vill)}</td><td>${fmt(t.gl)}</td><td>${fmt(t.regs)}</td></tr>`).join("")}
       </tbody></table><div class="small" style="margin-top:4px">Click a tehsil to zoom to it and filter the dashboard.</div>`;
   }
+  if (admOn.has("sro")) {
+    h += `<table class="adm-tbl"><thead><tr><th>SRO</th><th>Tehsils</th><th>Guideline loc.</th><th>Regs</th></tr></thead><tbody>
+      ${[...a.sro].sort((x, y) => y.regs - x.regs).map(t => `<tr data-sro="${esc(t.name)}"><td>${esc(t.name)}</td><td style="text-align:left">${esc(t.teh)}</td><td>${fmt(t.gl)}</td><td>${fmt(t.regs)}</td></tr>`).join("")}
+      </tbody></table><div class="small" style="margin-top:4px">Click an SRO to zoom to its jurisdiction. Guideline locations are counted by where their boundary's centre falls.</div>`;
+  }
   if (admOn.has("village")) h += `<div class="small" style="margin-top:4px">Village names appear when you zoom in closer.</div>`;
-  h += `<div class="small" style="margin-top:4px">Tehsil, village and ward lines are merged from the GL 2025-26 guideline boundaries (they cover ${fmt(a.cover_km2)} of 3,907 km²), so small gaps can appear.</div>`;
+  h += `<div class="small" style="margin-top:4px">SRO lines come from the state SRO jurisdiction layer. Tehsil, village and ward lines are merged from the GL 2025-26 guideline boundaries (they cover ${fmt(a.cover_km2)} of 3,907 km²), so small gaps can appear.</div>`;
   $("#admin").innerHTML = h;
 }
 $("#admin").addEventListener("change", e => {
@@ -597,6 +607,8 @@ $("#admin").addEventListener("change", e => {
   renderAdmin();
 });
 $("#admin").addEventListener("click", e => {
+  const sr = e.target.closest("[data-sro]");
+  if (sr) { const f = D.sro.features.find(x => x.properties.name === sr.dataset.sro); if (f) map.fitBounds(L.geoJSON(f).getBounds(), {padding: [20, 20]}); return; }
   const tr = e.target.closest("[data-teh]"); if (!tr) return;
   const name = tr.dataset.teh, f = D.tehsils.features.find(x => x.properties.name === name);
   if (f) map.fitBounds(L.geoJSON(f).getBounds(), {padding: [20, 20]});
