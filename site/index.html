@@ -211,6 +211,8 @@ async function load() {
   names.forEach((n, i) => D[n] = res[i]);
   D.gl = D.guidelines; D.glById = new Map(D.gl.map(g => [g.id, g]));
   D.regs = D.registrations.rows; // [doc, colony, cv, mv, prop]
+  D.AGRI = !!(D.stats.sales && D.stats.sales.agri_only);   // sales file with agricultural-land deeds only: no plot/building split
+  if (D.AGRI) state.exclAgri = false;
 }
 
 /* ---------------- map ---------------- */
@@ -706,32 +708,32 @@ const THEMES = [
     ${catPanel("tncp")}
     <div class="small" style="margin-top:6px">${fmt(s.n)} T&amp;CP approved plotted layouts in Indore district (${fmt(s.ha)} ha). Each layout is counted once, in the guideline boundary it overlaps most; layout area is split by the guideline boundaries it actually covers. Revisions with an identical outline are counted once. Green outlines on the map are the layout boundaries.</div>`;
   }},
-  {key: "poi", t: "Points of interest", src: "OSM + GP HQ", body() {
+  {key: "poi", t: "Points of interest", src: "Official POI layer + GP HQ", body() {
     const s = D.stats.poi, cats = Object.entries(s.by_cat).sort((a, b) => b[1] - a[1]);
     const gl = visibleGl().sort((a, b) => b.poi_n - a.poi_n);
     return `<div class="kpis">${kpi(fmt(s.n), "POIs mapped in district")}${kpi(fmt(s.by_cat.Health || 0), "Health facilities")}${kpi(fmt(s.by_cat.Education || 0), "Schools & colleges")}${kpi(fmt(s.by_cat["GP HQ"] || 0), "Gram Panchayat HQs")}</div>
     <div class="sec">By category</div>${bars(cats.map(([k, v]) => ({l: k, v})))}
     <div class="sec">Best-served guideline locations (1 km)</div>${glList(gl.slice(0, 5), g => g.poi_n + " POIs")}
-    <div class="small" style="margin-top:6px">Source: OpenStreetMap + Gram Panchayat HQ shapefile.</div>${tehNote()}`;
+    <div class="small" style="margin-top:6px">Source: official Indore POI layer (indore_poi) + Gram Panchayat HQ shapefile.</div>${tehNote()}`;
   }},
   {key: "sales", t: "Sales / registrations", src: "Registration report", body() {
     const R = regsFiltered();
-    const na = R.filter(r => r[4] !== 2);
+    const na = D.AGRI ? R : R.filter(r => r[4] !== 2);
     let ab = 0, eq = 0, be = 0; for (const r of na) { if (!r[3]) continue; const q = r[2] / r[3]; if (q > 1.01) ab++; else if (q < 0.99) be++; else eq++; }
     const byP = [0, 0, 0]; R.forEach(r => byP[r[4]]++);
     const byT = new Map(); R.forEach(r => { const t = D.glById.get(r[1]).teh; byT.set(t, (byT.get(t) || 0) + 1); });
     const byC = new Map(); R.forEach(r => byC.set(r[1], (byC.get(r[1]) || 0) + 1));
     const topC = [...byC].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([id, n]) => ({...D.glById.get(id), _n: n}));
-    return `<div class="opt"><span class="chip ${state.exclAgri ? "on" : ""}" data-act="agri">Exclude agricultural land</span></div>
+    return `${D.AGRI ? `<div class="small" style="margin-bottom:6px">Deeds: <b>agricultural land</b>, ${esc(D.stats.sales.period)}.</div>` : `<div class="opt"><span class="chip ${state.exclAgri ? "on" : ""}" data-act="agri">Exclude agricultural land</span></div>`}
     <div class="opt"><span class="small" style="align-self:center">Colour map by</span><span class="chip ${state.salesBy === "n" ? "on" : ""}" data-act="sb-n">Registrations</span><span class="chip ${state.salesBy === "pct" ? "on" : ""}" data-act="sb-pct">% above guideline</span></div>
     <div class="kpis">${kpi(fmt(R.length), "Registrations")}${kpi(fmt(byC.size), "Guideline locations traded")}${kpi(pct(ab, na.length), "Registered >1% above guideline value")}${kpi(pct(be, na.length), ">1% below guideline value")}</div>
-    <div class="sec">Consideration vs guideline value (plot + building)</div>${stack([{l: "Above", v: ab, c: css("--div-pos2")}, {l: "Within ±1%", v: eq, c: css("--div-mid")}, {l: "Below", v: be, c: css("--div-neg2")}])}
+    <div class="sec">Consideration vs guideline value (${D.AGRI ? "agricultural land deeds" : "plot + building"})</div>${stack([{l: "Above", v: ab, c: css("--div-pos2")}, {l: "Within ±1%", v: eq, c: css("--div-mid")}, {l: "Below", v: be, c: css("--div-neg2")}])}
     <div class="sec">By property type</div>${bars(PROP.map((l, i) => ({l, v: byP[i]})).filter(x => x.v))}
     <div class="sec">By tehsil</div>${bars([...byT].sort((a, b) => b[1] - a[1]).map(([l, v]) => ({l, v})))}
     <div class="sec">Most-registered guideline locations</div>${glList(topC, g => fmt(g._n))}
     ${catPanel("sales")}
     <div class="small">Counts are per guideline location (its own boundary or, without one, its village / ward centre); no 1 km / 2 km buffer is used. Categories use ${state.salesBy === "pct" ? "the % of plot + building deeds registered above guideline value" : state.exclAgri ? "plot + building registrations (agricultural land excluded; untick above to include it)" : "all registrations"}; the Excel also lists total, agricultural, plot and building counts.</div>
-    <div class="warn">Source has only Plot / Building / Agricultural land — no Residential / Commercial / Industrial split. “Exclude agricultural land” keeps plots + buildings as the closest proxy.</div>`;
+    <div class="warn">${D.AGRI ? `Source (indore_sales_data.xlsx) has <b>agricultural-land deeds only</b> for ${esc(D.stats.sales.period)} — plot, building, residential, commercial and industrial deeds are not in this file, so those counts are 0.` : "Source has only Plot / Building / Agricultural land — no Residential / Commercial / Industrial split. “Exclude agricultural land” keeps plots + buildings as the closest proxy."}</div>`;
   }},
   {key: "value", t: "Consideration vs guideline value", src: "Difference as % of guideline value", body() {
     const R = regsFiltered();
@@ -759,14 +761,14 @@ const THEMES = [
   {key: "masterplan", t: "Master Plan land use", src: "Indore Master Plan, planning area", body() {
     const s = D.stats.masterplan, tot = s.ha;
     const grp = s.groups.filter(x => x.ha > 0);
-    const regRows = grp.filter(x => s.regs[x.g]).map(x => ({l: x.g, v: s.regs[x.g].n_na, c: x.c}));
+    const regRows = grp.filter(x => s.regs[x.g]).map(x => ({l: x.g, v: D.AGRI ? s.regs[x.g].n : s.regs[x.g].n_na, c: x.c}));
     const premRows = grp.filter(x => s.regs[x.g] && s.regs[x.g].n >= 100).map(x => { const r = s.regs[x.g]; const v = 100 * (r.cv / r.mv - 1); return {l: x.g, v: Math.max(v, 0), t: (v >= 0 ? "+" : "") + v.toFixed(1) + "%", c: x.c}; });
     const plannedDev = ["Residential (existing)", "Residential (proposed)", "Commercial", "Mixed use", "Industrial"].reduce((a, g) => a + (grp.find(x => x.g === g)?.ha || 0), 0);
     const chip = (k, l) => `<span class="chip ${state.mpBy === k ? "on" : ""}" data-act="mp-${k}">${l}</span>`;
     return `<div class="opt"><span class="small" style="align-self:center">Colour map by</span>${chip("top", "Dominant use")}${chip("res", "% Residential")}${chip("com", "% Commercial")}${chip("ind", "% Industrial")}</div>
     <div class="kpis">${kpi(fmt(tot) + " ha", "Planning area mapped")}${kpi(fmt(s.zones), "Land-use zones")}${kpi(pct(plannedDev, tot), "Zoned residential / commercial / industrial")}${kpi(fmt(s.gl_in_plan), "Guideline boundaries in plan")}</div>
     <div class="sec">Planning area by land use</div>${bars(grp.sort((a, b) => b.ha - a.ha).map(x => ({l: x.g, v: x.ha, t: fmt(x.ha) + " ha", c: x.c})))}
-    <div class="sec">Registrations by planned use (plot + building)</div>${bars(regRows.sort((a, b) => b.v - a.v))}
+    <div class="sec">Registrations by planned use (${D.AGRI ? "agricultural land deeds" : "plot + building"})</div>${bars(regRows.sort((a, b) => b.v - a.v))}
     <div class="small">${fmt(s.regs_in_plan)} registrations fall in guideline locations inside the plan; each is counted under its location's dominant use.</div>
     <div class="sec">Consideration above guideline value, by planned use</div>${bars(premRows.sort((a, b) => b.v - a.v))}
     ${tehNote()}`;
@@ -893,7 +895,7 @@ function renderAdmin() {
       </tbody></table><div class="small" style="margin-top:4px">Click an SRO to zoom to its jurisdiction. Guideline locations are counted by where their boundary's centre falls.</div>`;
   }
   if (admOn.has("village")) h += `<div class="small" style="margin-top:4px">Village names appear when you zoom in closer.</div>`;
-  h += `<div class="small" style="margin-top:4px">SRO lines come from the state SRO jurisdiction layer. Tehsil, village and ward lines are merged from the GL 2025-26 guideline boundaries (they cover ${fmt(a.cover_km2)} of 3,907 km²), so small gaps can appear.</div>`;
+  h += `<div class="small" style="margin-top:4px">SRO, village and ward lines come from the official Indore SRO, village and ward boundary layers. Tehsil lines are merged from the GL 2025-26 guideline boundaries (they cover ${fmt(a.cover_km2)} of 3,907 km²), so small gaps can appear.</div>`;
   $("#admin").innerHTML = h;
 }
 $("#admin").addEventListener("change", e => {
