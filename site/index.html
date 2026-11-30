@@ -13,6 +13,7 @@
   --grid:#e1e0d9; --base:#c3c2b7; --ring:rgba(11,11,11,.10); --accent:#2a78d6; --accent-wash:rgba(42,120,214,.09);
   --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s7:#6250d6; --s8:#e34948; --gray:#898781;
   --seq1:#cde2fb; --seq2:#86b6ef; --seq3:#3987e5; --seq4:#1c5cab; --seq5:#0d366b;
+  --pred1:#ffe066; --pred2:#ffa94d; --pred3:#ff6b2c; --pred4:#e8263a; --pred5:#a3007a;
   --div-neg2:#1c5cab; --div-neg1:#86b6ef; --div-mid:#d6d5cf; --div-pos1:#f0a3a3; --div-pos2:#c0302f;
   --good:#006300; --bad:#b42323;
 }
@@ -197,7 +198,7 @@ const dist = m => m == null ? "–" : m < 1000 ? Math.round(m) + " m" : (m / 100
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const PROP = ["Plot", "Building", "Agricultural land"];
 
-let D = {}, MPCOL = {}, ADM = {}, SVGTOP, admOn = new Set(["district"]), map, RND, glLayer, ringLayer, polyLayer, polyById = new Map(), layers = {}, state = {active: null, on: new Set(), teh: "", exclAgri: true, salesBy: "n", valueBy: "prem", glview: "poly", mpBy: "top"}, loans = null;
+let D = {}, MPCOL = {}, ADM = {}, SVGTOP, admOn = new Set(["district"]), map, RND, glLayer, ringLayer, polyLayer, polyById = new Map(), layers = {}, state = {active: null, on: new Set(), teh: "", exclAgri: true, salesBy: "n", valueBy: "prem", glview: "poly", mpBy: "top", predBy: "pct"}, loans = null;
 
 async function load() {
   const names = ["stats", "gl_polys", "masterplan", "tehsils", "villages", "guidelines", "registrations", "boundary", "builtup", "diversion", "roads", "pois", "bus", "water", "sro"];
@@ -280,6 +281,7 @@ function initMap() {
 
 /* ---------------- guideline-location encodings ---------------- */
 const SEQ = ["--seq1", "--seq2", "--seq3", "--seq4", "--seq5"];
+const PRED = ["--pred1", "--pred2", "--pred3", "--pred4", "--pred5"];
 const DIV = ["--div-neg2", "--div-neg1", "--div-mid", "--div-pos1", "--div-pos2"];
 function quantBreaks(vals, k = 5) {
   const v = vals.filter(x => x != null && x > 0).sort((a, b) => a - b);
@@ -298,6 +300,9 @@ const ENC = {
     divLabels: () => state.valueBy === "lmv" ? ["≤ 60% of market value", "60–80%", "80–100%", "100–120% (loan above MV)", "> 120% (loan above MV)"] : null},
   masterplan: {title: () => ({top: "Dominant Master Plan land use", res: "% planned residential", com: "% planned commercial + mixed", ind: "% planned industrial"})[state.mpBy],
     v: g => g.mp == null ? null : state.mpBy === "top" ? g.mp_top : mpShare(g.mp, state.mpBy), cat: () => state.mpBy === "top", fixed: [10, 25, 50, 75], zero: "Outside Master Plan / 0%"},
+  predict: {title: () => state.predBy === "pct" ? "Recommended revision 2026-27 (%)" : "Combined score (0–100)", v: g => state.predBy === "pct" ? g.pred_pct : g.score,
+    seq: true, pal: PRED, fixed: () => state.predBy === "pct" ? [5, 10, 15, 20] : [20, 35, 50, 65], zero: "No increase recommended",
+    labels: () => state.predBy === "pct" ? ["+5%", "+10%", "+15%", "+20%", "+25%"] : null},
   access: {title: "Accessibility score (0–100)", v: g => g.acc, seq: true, fixed: [20, 40, 60, 80], zero: "0"},
 };
 const salesN = g => state.exclAgri ? g.n - g.n_agri : g.n;
@@ -313,14 +318,14 @@ function colorFor(enc, val, brk) {
   const isDiv = typeof enc.div === "function" ? enc.div(state) : enc.div;
   if (isDiv) { const B = (enc.divBrk && enc.divBrk()) || PREM_BRK; let i = 0; while (i < 4 && val > B[i]) i++; return css(DIV[i]); }
   if (val <= 0) return null;
-  let i = 0; while (i < 4 && val > brk[i]) i++; return css(SEQ[i]);
+  let i = 0; while (i < 4 && val > brk[i]) i++; return css((enc.pal || SEQ)[i]);
 }
 const visibleGl = () => D.gl.filter(g => g.lat != null && (!state.teh || g.teh === state.teh));
 function drawGl() {
   glLayer.clearLayers();
   const enc = ENC[state.active];
   const gls = visibleGl();
-  let brk = enc ? (enc.fixed || quantBreaks(gls.map(enc.v))) : null;
+  let brk = enc ? ((typeof enc.fixed === "function" ? enc.fixed() : enc.fixed) || quantBreaks(gls.map(enc.v))) : null;
   const isDiv = enc && (typeof enc.div === "function" ? enc.div(state) : enc.div);
   if (enc && !isDiv && state.active === "sales" && state.salesBy === "pct") brk = [10, 25, 50, 75];
   if (enc && !isDiv && state.active === "value") brk = [0.4, 0.6, 0.75, 0.9];
@@ -406,7 +411,8 @@ function drawLegend(enc, brk, isDiv) {
       h += DIV.map((c, i) => `<div class="row"><span class="sw swc" style="background:${css(c)}"></span>${labs[i]}</div>`).join("");
     } else {
       const lo = [0, ...brk], hi = [...brk, null];
-      h += SEQ.map((c, i) => `<div class="row"><span class="sw swc" style="background:${css(c)}"></span>${hi[i] == null ? "> " + f1(lo[i]) : f1(lo[i]) + " – " + f1(hi[i])}</div>`).join("");
+      const labs = enc.labels && enc.labels();
+      h += (enc.pal || SEQ).map((c, i) => `<div class="row"><span class="sw swc" style="background:${css(c)}"></span>${labs ? labs[i] : hi[i] == null ? "> " + f1(lo[i]) : f1(lo[i]) + " – " + f1(hi[i])}</div>`).join("");
       h += `<div class="row"><span class="sw swc" style="background:${css("--surface-2")};border:1px solid ${css("--muted")}"></span>${enc.zero || "No data"}</div>`;
     }
     if (!isCat(enc)) h += `<div class="small" style="margin-top:4px">${state.glview === "poly" ? "Filled shapes are guideline boundaries; circles are locations without a boundary (sized by registrations)." : "Circle size = registrations."} Click one for its full profile.</div>`;
@@ -541,6 +547,25 @@ const THEMES = [
     <div class="sec">Consideration above guideline value, by planned use</div>${bars(premRows.sort((a, b) => b.v - a.v))}
     ${tehNote()}`;
   }},
+  {key: "predict", t: "Predicted rate revision 2026-27", src: "50% sales + 50% location factors", body() {
+    const gls = D.gl.filter(g => !state.teh || g.teh === state.teh), n = gls.length;
+    const by = new Map([0, 5, 10, 15, 20, 25].map(k => [k, 0])); gls.forEach(g => by.set(g.pred_pct, by.get(g.pred_pct) + 1));
+    const avg = gls.reduce((a, g) => a + g.pred_pct, 0) / (n || 1);
+    const tw = new Map(); gls.forEach(g => { const t = tw.get(g.teh) || [0, 0]; t[0] += g.pred_pct * g.n; t[1] += g.n; tw.set(g.teh, t); });
+    const top = [...gls].sort((a, b) => b.score - a.score).slice(0, 6);
+    const rev = gls.filter(g => g.pred_flag.startsWith("Sales below")).sort((a, b) => b.n - a.n).slice(0, 5);
+    const chip = (k, l) => `<span class="chip ${state.predBy === k ? "on" : ""}" data-act="pb-${k}">${l}</span>`;
+    return `<div class="opt"><span class="small" style="align-self:center">Colour map by</span>${chip("pct", "Recommended %")}${chip("score", "Combined score")}</div>
+    <div class="kpis">${kpi(f1(avg) + "%", "Average recommended revision")}${kpi(fmt(gls.filter(g => g.pred_pct >= 15).length), "Locations at +15% or more")}${kpi(fmt(by.get(0)), "No increase")}${kpi(fmt(gls.filter(g => g.pred_flag.startsWith("Fewer")).length), "Low confidence (<3 sales)")}</div>
+    <div class="sec">Locations by recommended revision</div>${bars([...by].map(([k, v]) => ({l: k ? "+" + k + "%" : "0%", v, c: k ? css(PRED[Math.min(4, k / 5 - 1)]) : css("--muted")})))}
+    <div class="sec">Registration-weighted average by tehsil</div>${bars([...tw].map(([t, [a, b]]) => ({l: t, v: b ? a / b : 0, t: f1(b ? a / b : 0) + "%"})).sort((a, b) => b.v - a.v))}
+    <div class="sec">Highest combined score</div>${glList(top, g => `${g.score.toFixed(0)} → +${g.pred_pct}%`)}
+    ${rev.length ? `<div class="sec">Sales below guideline value: review</div>${glList(rev, g => fmt(g.n) + " regs")}` : ""}
+    <div class="small" style="margin-top:6px"><b>Sales score (50%)</b>: median premium over guideline value 50%, share of deeds above GV 25%, registration volume 25% (fewer than 5 sales are blended toward the tehsil median).
+    <b>Location score (50%)</b>: accessibility 25%, POIs 20%, new built-up 20%, diversions 20%, Master Plan developable share 15%.
+    <b>Score → revision</b>: &lt;20 0% · 20–35 +5% · 35–50 +10% · 50–65 +15% · 65–80 +20% · 80+ +25%.</div>
+    <div class="warn">An indicative model to support the rate committee, not a final rate. The full table with predicted 2026-27 rates is in Indore_Guideline_Prediction_2026-27.xlsx.</div>`;
+  }},
   {key: "access", t: "Accessibility: roads, bus, water", src: "Road layer + OSM", body() {
     const s = D.stats.access, gls = visibleGl();
     const rk = s.road_km;
@@ -623,6 +648,7 @@ $("#themes").addEventListener("click", e => {
     if (a === "agri") state.exclAgri = !state.exclAgri;
     if (a === "sb-n") state.salesBy = "n"; if (a === "sb-pct") state.salesBy = "pct";
     if (a.startsWith("mp-")) state.mpBy = a.slice(3);
+    if (a === "pb-pct") state.predBy = "pct"; if (a === "pb-score") state.predBy = "score";
     if (a === "vb-prem") state.valueBy = "prem"; if (a === "vb-ltv") state.valueBy = "ltv"; if (a === "vb-lmv") state.valueBy = "lmv";
     renderThemes(); drawGl(); return;
   }
@@ -686,6 +712,13 @@ function openDetail(g, fly) {
   const L_ = loans?.byGl.get(g.id);
   h += sec(5, "Consideration, guideline value & loans", dl([["Consideration (all)", cr(g.cv)], ["Guideline market value (all)", cr(g.mv)], ["Consideration vs GV", (g.mv ? ((g.cv / g.mv - 1) * 100).toFixed(1) : "–") + "%"], ["Median premium per deed", g.prem_med == null ? "–" : f1(g.prem_med) + "%"], ["Guideline rate revision (avg_col_per)", f1(g.gr_chg) + "%"], ["Loans matched", L_ ? fmt(L_.n) : (loans ? "0" : "no loan file loaded")], ...(L_ ? [["Median loan ÷ market value", L_.lmv == null ? "–" : (L_.lmv * 100).toFixed(0) + "%"], ["Median loan ÷ consideration", L_.ltv == null ? "–" : (L_.ltv * 100).toFixed(0) + "%"], ["Loans above market value", `<span style="color:var(--bad)">${fmt(L_.over)}</span>`]] : [])]));
   if (g.lat != null) h += sec(6, "Accessibility", dl([["Score", `<b>${g.acc}</b>/100`], ["Nearest major road", dist(g.d_major)], ["Nearest any road", dist(g.d_road)], ["Road length within 1 km", f1(g.road_km) + " km"], ["Nearest bus stop", dist(g.d_bus)], ["Nearest water source", dist(g.d_water)]]));
+  if (g.score != null) {
+    const nx = (v, rnd) => v == null ? "–" : rupee(Math.round(v * (1 + g.pred_pct / 100) / rnd) * rnd);
+    h += sec(7, "Predicted revision 2026-27", dl([["Sales score (50%)", g.s_sales.toFixed(0) + "/100"], ["Location score (50%)", g.s_other.toFixed(0) + "/100" + (g.lat == null ? " <span class=\"small\">(tehsil median)</span>" : "")],
+      ["Combined score", `<b>${g.score.toFixed(0)}</b>/100`], ["Recommended revision", `<b>+${g.pred_pct}%</b>`],
+      ...(g.r_res != null ? [["Residential plot 2026-27 (₹/m²)", nx(g.r_res, 100)], ["Commercial plot 2026-27 (₹/m²)", nx(g.r_com, 100)], ["RCC building 2026-27 (₹/m²)", nx(g.r_rcc, 100)], ["Agri irrigated 2026-27 (₹/ha)", nx(g.r_agi, 1000)]] : [])]))
+      + (g.pred_flag ? `<div class="warn">${esc(g.pred_flag)}</div>` : "");
+  }
   $("#d-body").innerHTML = h;
   $("#detail").classList.add("open");
   highlightPoly(g.id);
