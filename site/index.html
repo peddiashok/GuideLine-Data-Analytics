@@ -13,6 +13,9 @@
   --grid:#e1e0d9; --base:#c3c2b7; --ring:rgba(11,11,11,.10); --accent:#2a78d6; --accent-wash:rgba(42,120,214,.09);
   --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s7:#6250d6; --s8:#e34948; --gray:#898781;
   --seq1:#cde2fb; --seq2:#86b6ef; --seq3:#3987e5; --seq4:#1c5cab; --seq5:#0d366b;
+  --v1:#4c8fe0; --v2:#ffd166; --v3:#f08c3a; --v4:#d6313b;
+  --r0:#e63946; --r1:#ff9f1c; --r2:#ffd60a; --r3:#8fb8de; --r4:#9aa4b1; --r5:#4a4f57;
+  --m1:#ff4d6d; --m2:#ff9f1c; --m3:#b15cff; --m4:#2ec27e; --m5:#8a8f98;
   --pred1:#ffe066; --pred2:#ffa94d; --pred3:#ff6b2c; --pred4:#e8263a; --pred5:#a3007a;
   --div-neg2:#1c5cab; --div-neg1:#86b6ef; --div-mid:#d6d5cf; --div-pos1:#f0a3a3; --div-pos2:#c0302f;
   --good:#006300; --bad:#b42323;
@@ -128,6 +131,9 @@ aside{overflow-y:auto;background:var(--surface);border-right:1px solid var(--gri
 .adm-lbl span{display:inline-block;transform:translate(-50%,-50%);white-space:nowrap;color:#fff;font-weight:700;text-shadow:0 0 3px #000,0 0 2px #000,0 0 6px #000;pointer-events:none}
 .adm-lbl.t span{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#ffd08a}
 .adm-lbl.s span{font-size:12px;letter-spacing:.03em;color:#ffb3d6}
+.grp-n{background:none;border:0}.grp-n span{display:inline-block;transform:translate(-50%,-50%);font:700 11px system-ui,sans-serif;color:#111;text-shadow:0 0 2px #fff,0 0 3px #fff;pointer-events:none}
+.tt{border-collapse:collapse;margin-top:3px}.tt td{padding:1px 6px 1px 0}.tt td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.adm-lbl.g span{font-size:10px;font-weight:600;color:#fff;white-space:nowrap}
 .adm-lbl.v span{font-size:10px;font-weight:600;color:#c8f6ff}
 /* ---- sign-in ---- */
 .gate{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;background:var(--page);padding:24px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px))}
@@ -167,7 +173,6 @@ aside{overflow-y:auto;background:var(--surface);border-right:1px solid var(--gri
     <div class="sp"></div>
     <div class="who"><span id="who-name"></span><button type="button" id="signout">Sign out</button></div>
     <label class="ctl">Tehsil <select id="teh"><option value="">All Indore district</option></select></label>
-    <label class="ctl">Show <select id="glview"><option value="poly" selected>Guideline boundaries</option><option value="pts">Points</option></select></label>
     <label class="ctl">Find <input id="q" type="search" list="gl-list" placeholder="Guideline location / colony…"></label>
     <datalist id="gl-list"></datalist>
     <label class="ctl">Base <select id="basemap"><option value="sat" selected>Satellite</option><option value="light">Light</option><option value="osm">Streets</option></select></label>
@@ -198,10 +203,10 @@ const dist = m => m == null ? "–" : m < 1000 ? Math.round(m) + " m" : (m / 100
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const PROP = ["Plot", "Building", "Agricultural land"];
 
-let D = {}, MPCOL = {}, ADM = {}, SVGTOP, admOn = new Set(["district"]), map, RND, glLayer, ringLayer, polyLayer, polyById = new Map(), layers = {}, state = {active: null, on: new Set(), teh: "", exclAgri: true, salesBy: "n", valueBy: "prem", glview: "poly", mpBy: "top", predBy: "pct"}, loans = null;
+let D = {}, MPCOL = {}, ADM = {}, SVGTOP, admOn = new Set(["district"]), map, RND, glLayer, ringLayer, polyLayer, polyById = new Map(), layers = {}, state = {active: null, on: new Set(), teh: "", exclAgri: true, salesBy: "n", valueBy: "prem", glview: "poly", mpBy: "top", predBy: "pct", accBy: "road", tnBy: "n", sel: {}}, loans = null;
 
 async function load() {
-  const names = ["stats", "gl_polys", "masterplan", "tehsils", "villages", "guidelines", "registrations", "boundary", "builtup", "diversion", "roads", "pois", "bus", "water", "sro"];
+  const names = ["stats", "gl_polys", "masterplan", "tehsils", "villages", "guidelines", "registrations", "boundary", "builtup", "diversion", "tncp", "roads", "pois", "bus", "water", "sro"];
   const res = await Promise.all(names.map(n => fetch("data/" + n + ".json", {cache: "no-cache"}).then(r => r.json())));
   names.forEach((n, i) => D[n] = res[i]);
   D.gl = D.guidelines; D.glById = new Map(D.gl.map(g => [g.id, g]));
@@ -238,11 +243,21 @@ function initMap() {
   ADM.village = L.geoJSON(D.villages, {renderer: SVGTOP, pane: "topPane", interactive: false,
     style: f => ({color: f.properties.k === "W" ? "#9fe8ff" : "#00d0ff", weight: .9, opacity: .85, fill: false, dashArray: f.properties.k === "W" ? "3 3" : null})});
   ADM.vlabels = L.layerGroup();
+  GLLBL = L.layerGroup().addTo(map);
+  map.on("moveend", guidelineLabels);
   map.on("moveend zoomend", villageLabels);
+  map.on("zoomend", drawCircles);   // keep fanned-out circles evenly spaced at every zoom
   const canvas = RND = L.canvas({padding: .3}); // one shared canvas so every layer gets clicks
   // built-up change sits above the guideline shapes: its own pane, SVG so clicks still pass through to the shapes below
   const svgTop = SVGTOP;
   const buCol = f => f.from === "Agriculture" ? css("--s8") : css("--s7");
+  // T&CP approved plotted layouts: outlines only, on the shared canvas so the guideline boundary underneath keeps its hover
+  layers.tncp = L.geoJSON(D.tncp, {renderer: canvas, style: {color: "#c6ff00", weight: 1.6, opacity: 1, fill: true, fillColor: "#c6ff00", fillOpacity: .08},
+    onEachFeature: (f, l) => l.bindTooltip(`<b>T&amp;CP approved layout</b><br>Application: <b>${esc(f.properties.a)}</b><br>Layout area: <b>${f1(f.properties.ha)} ha</b>${f.properties.lu ? "<br>Land use: " + esc(f.properties.lu) : ""}${f.properties.gl && D.glById.get(f.properties.gl) ? "<br>Guideline: " + esc(D.glById.get(f.properties.gl).name) : ""}`, {sticky: true})});
+  // diverted khasra parcels (diversion_indore), drawn on the shared canvas so guideline boundaries underneath keep their hover
+  layers.diversion = L.geoJSON(D.diversion, {renderer: canvas,
+    style: {color: "#ff7a00", weight: 1.4, opacity: 1, fillColor: "#ff7a00", fillOpacity: .45},
+    onEachFeature: (f, l) => l.bindTooltip(`<b>Diverted parcel</b><br>Village: <b>${esc(f.properties.v)}</b><br>Khasra: <b>${esc(f.properties.k)}</b><br>${LU_NAME(f.properties.lu)} · ${f1(f.properties.ha)} ha<br>SRO: ${esc(f.properties.s)}`, {sticky: true})});
   layers.builtup = L.geoJSON(D.builtup, {renderer: svgTop, pane: "topPane",
     style: f => ({color: "#ffffff", weight: 1.5, fillColor: buCol(f.properties), fillOpacity: .85}),
     onEachFeature: (f, l) => l.bindTooltip(`<b>${f.properties.from} → ${f.properties.to}</b><br>${f1(f.properties.ha)} ha (2024→2025)`)
@@ -250,20 +265,16 @@ function initMap() {
   // patches are tiny at district zoom: a solid marker at each patch keeps them visible
   L.geoJSON(D.builtup).eachLayer(l => { const p = l.feature.properties; L.circleMarker(l.getBounds().getCenter(), {renderer: svgTop, pane: "topPane", radius: 7, weight: 2, color: "#ffffff", fillColor: buCol(p), fillOpacity: 1})
     .bindTooltip(`<b>${p.from} → ${p.to}</b><br>${f1(p.ha)} ha (2024→2025)`).addTo(layers.builtup); });
-  layers.diversion = L.geoJSON(D.diversion, {renderer: canvas,
-    style: {color: css("--s3"), weight: .8, fillColor: css("--s3"), fillOpacity: .3},
-    onEachFeature: (f, l) => l.bindTooltip(`<b>${esc(f.properties.v)}</b><br>Diverted settlement parcel · ${f1(f.properties.ha)} ha`, {sticky: true})
-  });
   const POICOL = {Health: "--s1", Education: "--s2", "GP HQ": "--gray"};
   layers.poi = L.layerGroup(D.pois.map(([la, lo, c, n, s]) => L.circleMarker([la, lo], {renderer: canvas, radius: c === "GP HQ" ? 4 : 3.5, weight: c === "GP HQ" ? 1.5 : 1,
       color: css("--surface"), fillColor: css(POICOL[c] || "--s3"), fillOpacity: c === "GP HQ" ? .2 : .9, ...(c === "GP HQ" ? {color: css("--ink-2")} : {})})
     .bindTooltip(`<b>${esc(n || s)}</b><br>${esc(c)} · ${esc(s)}`)));
   const RC = {motorway: [3.5, .95], trunk: [3, .9], primary: [2.4, .85], secondary: [1.7, .75], tertiary: [1, .55]};
   layers.access = L.layerGroup([
-    L.geoJSON(D.roads, {renderer: canvas, style: f => ({color: f.properties.c === "tertiary" ? css("--muted") : css("--s2"), weight: (RC[f.properties.c] || [1])[0], opacity: (RC[f.properties.c] || [1, .6])[1]}),
-      onEachFeature: (f, l) => l.bindTooltip(`${esc(f.properties.n || "Unnamed")} · ${f.properties.c}`, {sticky: true})}),
-    ...D.water.map(([la, lo, t, n]) => L.circleMarker([la, lo], {renderer: canvas, radius: 3.5, weight: 1, color: css("--surface"), fillColor: css("--s3"), fillOpacity: .9}).bindTooltip(`<b>${esc(n || t)}</b><br>${t}`)),
-    ...D.bus.map(([la, lo, t, n]) => L.circleMarker([la, lo], {renderer: canvas, radius: 4.5, weight: 1.5, color: css("--surface"), fillColor: css("--s7"), fillOpacity: 1}).bindTooltip(`<b>${esc(n || t)}</b><br>${t}`)),
+    L.geoJSON(D.roads, {renderer: canvas, style: f => { const rc = f.properties.rc;
+        return rc <= 2 ? {color: css("--r" + rc), weight: [4, 3.2, 2.4][rc], opacity: 1} : {color: rc === 3 ? "#cfd8e3" : "#9aa4b1", weight: rc === 3 ? 1.6 : 1, opacity: rc === 3 ? .7 : .5}; },
+      onEachFeature: (f, l) => l.bindTooltip(`<b>${esc(f.properties.r || f.properties.n || "Unnamed road")}</b>${f.properties.r && f.properties.n ? " · " + esc(f.properties.n) : ""}<br>${esc(D.stats.access.rcat[f.properties.rc] || f.properties.c)}`, {sticky: true})}),
+    // bus stops and water points are counted in the statistics but not drawn (no circles on the map)
   ]);
   polyLayer = L.geoJSON(D.gl_polys, {renderer: canvas, style: {weight: .6, fillOpacity: 0},
     onEachFeature: (f, l) => {
@@ -289,22 +300,64 @@ function quantBreaks(vals, k = 5) {
   return [1, 2, 3, 4].map(i => v[Math.floor(i * v.length / k)]);
 }
 const ENC = {
-  builtup: {title: "New built-up within 2 km (ha)", v: g => g.bu_ha, seq: true, zero: "No new built-up nearby"},
-  diversion: {title: "Diverted settlement area within 1 km (ha)", v: g => g.div_ha, seq: true, zero: "No diversion nearby"},
+  builtup: {title: "New built-up inside guideline boundary (ha)", v: g => g.bu_in ?? null, pv: p => p.bu, seq: true, only: true, zero: "No new built-up inside the boundary"},
+  diversion: {title: "Diverted area inside guideline boundary (ha)", v: g => g.div_in ?? null, pv: p => p.dv, seq: true, only: true, zero: "No diverted area inside the boundary"},
   poi: {title: "Points of interest within 1 km", v: g => g.poi_n, seq: true, zero: "No POIs mapped"},
-  sales: {title: () => state.salesBy === "n" ? "Registrations (count)" : "% registered >1% above guideline value", v: g => state.salesBy === "n" ? salesN(g) : shareAbove(g), seq: true, zero: "None"},
-  value: {title: () => ({ltv: "Loan ÷ consideration (median)", lmv: "Loan ÷ market value (median)"})[state.valueBy] || "Consideration vs guideline market value",
-    v: g => state.valueBy === "ltv" ? (loans?.byGl.get(g.id)?.ltv ?? null) : state.valueBy === "lmv" ? (loans?.byGl.get(g.id)?.lmv != null ? 100 * loans.byGl.get(g.id).lmv : null) : prem(g),
-    div: state => state.valueBy !== "ltv",
-    divBrk: () => state.valueBy === "lmv" ? [60, 80, 100, 120] : null,
-    divLabels: () => state.valueBy === "lmv" ? ["≤ 60% of market value", "60–80%", "80–100%", "100–120% (loan above MV)", "> 120% (loan above MV)"] : null},
+  sales: {pv: p => { const g = D.glById.get(p.id); return g ? ENC.sales.v(g) : null; }, title: () => state.salesBy === "n" ? "Registrations (count)" : "% registered >1% above guideline value", v: g => state.salesBy === "n" ? salesN(g) : shareAbove(g), seq: true, zero: "None"},
+  value: {title: "Difference: consideration vs guideline value (% of GV)", v: g => prem(g), pv: p => { const g = D.glById.get(p.id); return g ? prem(g) : null; },
+    seq: true, neg: true, pal: ["--v1", "--v2", "--v3", "--v4"], fixed: [1, 10, 20], labels: () => VAL_LABELS, zero: "No registrations"},
   masterplan: {title: () => ({top: "Dominant Master Plan land use", res: "% planned residential", com: "% planned commercial + mixed", ind: "% planned industrial"})[state.mpBy],
     v: g => g.mp == null ? null : state.mpBy === "top" ? g.mp_top : mpShare(g.mp, state.mpBy), cat: () => state.mpBy === "top", fixed: [10, 25, 50, 75], zero: "Outside Master Plan / 0%"},
   predict: {title: () => state.predBy === "pct" ? "Recommended revision 2026-27 (%)" : "Combined score (0–100)", v: g => state.predBy === "pct" ? g.pred_pct : g.score,
     seq: true, pal: PRED, fixed: () => state.predBy === "pct" ? [5, 10, 15, 20] : [20, 35, 50, 65], zero: "No increase recommended",
     labels: () => state.predBy === "pct" ? ["+5%", "+10%", "+15%", "+20%", "+25%"] : null},
-  access: {title: "Accessibility score (0–100)", v: g => g.acc, seq: true, fixed: [20, 40, 60, 80], zero: "0"},
+  mpreg: {title: "Master Plan zone vs registered property type", v: g => mpReg(g)?.c ?? null, pv: p => mpReg(D.glById.get(p.id))?.c ?? null,
+    seq: true, neg: true, pal: ["--m1", "--m2", "--m3", "--m4", "--m5"], fixed: [.5, 1.5, 2.5, 3.5], labels: () => MPR_LABELS, zero: "Outside Master Plan / no registrations"},
+  tncp: {title: () => state.tnBy === "n" ? "Number of T&CP approved layouts" : "Area of T&CP approved layouts (ha)",
+    v: g => (state.tnBy === "n" ? g.tn : g.tn_ha) || null, pv: p => (state.tnBy === "n" ? p.tn : p.th) || null, seq: true, only: true,
+    fixed: () => state.tnBy === "n" ? [1.5, 2.5, 5.5, 10.5] : [2, 5, 10, 25], labels: () => TN_LABELS[state.tnBy], zero: "No T&CP layout"},
+  access: {title: () => state.accBy === "road" ? "Best road touching the guideline boundary" : "Accessibility score (0–100)",
+    v: g => state.accBy === "road" ? (g.rdc ?? null) : g.acc, pv: p => { if (state.accBy === "road") return p.rc ?? null; const g = D.glById.get(p.id); return g ? g.acc : null; },
+    seq: true, neg: () => state.accBy === "road", pal: () => state.accBy === "road" ? ["--r0", "--r1", "--r2", "--r3", "--r4", "--r5"] : null,
+    fixed: () => state.accBy === "road" ? [.5, 1.5, 2.5, 3.5, 4.5] : [20, 40, 60, 80],
+    labels: () => state.accBy === "road" ? ROAD_LABELS : null, zero: "0", noZero: () => state.accBy === "road"},
 };
+const INSIDE = {
+  builtup: {pk: "bu", gk: "bu_in", name: "Built-up change area", file: "builtup_change", what: "new built-up"},
+  diversion: {pk: "dv", gk: "div_in", name: "Diverted area", file: "diverted_area", what: "diverted area"},
+};
+const LU_NAME = c => "Land-use code " + c;   // codes as given in the diversion_indore layer
+const luRows = dl_ => Object.entries(dl_ || {}).sort().map(([c, v]) => `<tr><td>${LU_NAME(c)}</td><td>${f1(v)} ha</td></tr>`).join("");
+const inTip = (name, id, ha, p) => `<b>${esc(name)}</b><br>Colony ID: <b>${id}</b><br>${INSIDE[state.active].name}: <b>${ha == null ? "– (no guideline boundary)" : f1(ha) + " ha"}</b>${state.active === "diversion" && p && p.dn ? `<table class="tt"><tr><td>Diverted parcels (khasra)</td><td>${fmt(p.dn)}</td></tr>${luRows(p.dl)}</table>` : ""}`;
+const salesTip = g => `<b>${esc(g.name)}</b><br>Colony ID: <b>${g.id}</b><table class="tt"><tr><td>Total registrations</td><td><b>${fmt(g.n)}</b></td></tr><tr><td>Agricultural land</td><td>${fmt(g.n_agri)}</td></tr><tr><td>Plot</td><td>${fmt(g.n_plot)}</td></tr><tr><td>Building</td><td>${fmt(g.n_bldg)}</td></tr></table>`;
+const lakhCr = n => n == null ? "–" : Math.abs(n) >= 1e7 ? cr(n) : "₹" + (n / 1e5).toLocaleString("en-IN", {maximumFractionDigits: 1}) + " lakh";
+const valueTip = (name, id, g) => {
+  if (!g) return `<b>${esc(name)}</b><br>Colony ID: <b>${id}</b><br>No registrations in the sales report`;
+  const c = state.exclAgri ? g.cv_na : g.cv, m = state.exclAgri ? g.mv_na : g.mv, d = c - m, p = m ? 100 * d / m : null;
+  return `<b>${esc(name)}</b><br>Colony ID: <b>${id}</b><table class="tt"><tr><td>Consideration</td><td>${lakhCr(c)}</td></tr><tr><td>Guideline value</td><td>${lakhCr(m)}</td></tr><tr><td>Difference</td><td>${d >= 0 ? "+" : "−"}${lakhCr(Math.abs(d))}</td></tr><tr><td>Difference as % of GV</td><td><b>${p == null ? "–" : (p > 0 ? "+" : "") + p.toFixed(1) + "%"}</b></td></tr></table>${state.exclAgri ? `<span class="small">Plot + building deeds</span>` : ""}`;
+};
+const noSales = () => state.active in INSIDE; // built-up / diversion views hide registration / sales figures
+const VAL_LABELS = ["Till GV (up to +1%)", "+1 to 10%", "+10 to 20%", "+20% and above"];
+/* Master Plan zone (dominant use of the guideline boundary) vs property type registered there */
+const MPR_LABELS = ["Residential zone – agricultural land registered", "Commercial zone – agricultural land registered", "Industrial zone – agricultural land or plots registered", "Zone and registrations consistent", "Other zone (not checked)"];
+const MP_RES = ["Residential (existing)", "Residential (proposed)"];
+function mpReg(g) {
+  if (!g || !g.mp_top || !g.n) return null;            // outside the Master Plan, no dominant use, or no registrations
+  const z = g.mp_top, a = g.n_agri, pl = g.n_plot;
+  if (MP_RES.includes(z)) return a > 0 ? {c: 0, bad: a, rule: "agricultural land"} : {c: 3, bad: 0};
+  if (z === "Commercial") return a > 0 ? {c: 1, bad: a, rule: "agricultural land"} : {c: 3, bad: 0};
+  if (z === "Industrial") return a + pl > 0 ? {c: 2, bad: a + pl, rule: "agricultural land or plots"} : {c: 3, bad: 0};
+  return {c: 4, bad: 0};
+}
+const mprTip = (name, id, g) => {
+  const r = mpReg(g);
+  if (!g) return `<b>${esc(name)}</b><br>Colony ID: <b>${id}</b><br>No registrations in the sales report`;
+  return `<b>${esc(name)}</b><br>Colony ID: <b>${id}</b><br>Master Plan: <b>${esc(g.mp_top || "outside planning area")}</b><table class="tt"><tr><td>Agricultural land</td><td>${fmt(g.n_agri)}</td></tr><tr><td>Plot</td><td>${fmt(g.n_plot)}</td></tr><tr><td>Building</td><td>${fmt(g.n_bldg)}</td></tr><tr><td>Total</td><td><b>${fmt(g.n)}</b></td></tr></table>${r && r.c < 3 ? `<b style="color:#ff6b6b">Mismatch: ${fmt(r.bad)} deed${r.bad > 1 ? "s" : ""} of ${r.rule} in this ${esc(g.mp_top.toLowerCase())} zone</b>` : r ? MPR_LABELS[r.c] : ""}`;
+};
+const ROAD_LABELS = ["National Highway (NH)", "State Highway (SH)", "Major District Road (MDR)", "Other major road", "Other road only", "No mapped road"];
+const roadTip = (name, id, p) => `<b>${esc(name)}</b><br>Colony ID: <b>${id}</b><br>Best road: <b>${ROAD_LABELS[p.rc ?? 5]}</b>${(p.rn || []).length ? `<br>NH / SH / MDR through it: <b>${p.rn.map(esc).join(", ")}</b>` : ""}`;
+const TN_LABELS = {n: ["1 layout", "2 layouts", "3 – 5 layouts", "6 – 10 layouts", "More than 10 layouts"], ha: ["Up to 2 ha", "2 – 5 ha", "5 – 10 ha", "10 – 25 ha", "More than 25 ha"]};
+const tnTip = (name, id, p) => `<b>${esc(name)}</b><br>Colony ID: <b>${id}</b><table class="tt"><tr><td>T&amp;CP approved layouts</td><td><b>${fmt(p.tn || 0)}</b></td></tr><tr><td>Area of layouts</td><td><b>${f1(p.th || 0)} ha</b></td></tr></table>${(p.ta || []).length ? `<span class="small">${p.ta.slice(0, 4).map(esc).join(", ")}${p.ta.length > 4 ? ` + ${p.ta.length - 4} more` : ""}</span>` : ""}`;
 const salesN = g => state.exclAgri ? g.n - g.n_agri : g.n;
 const shareAbove = g => { const t = g.n - g.n_agri; return t ? 100 * g.n_above / t : null; };
 const prem = g => { const c = state.exclAgri ? g.cv_na : g.cv, m = state.exclAgri ? g.mv_na : g.mv; return m ? 100 * (c / m - 1) : null; };
@@ -312,38 +365,87 @@ const PREM_BRK = [-10, -1, 1, 10];
 const MP_KEYS = {res: ["Residential (existing)", "Residential (proposed)"], com: ["Commercial", "Mixed use"], ind: ["Industrial"]};
 const mpShare = (mp, k) => MP_KEYS[k].reduce((a, g) => a + (mp[g] || 0), 0);
 const isCat = enc => enc && (typeof enc.cat === "function" ? enc.cat() : enc.cat);
+const palOf = enc => (typeof enc.pal === "function" ? enc.pal() : enc.pal) || SEQ;
 function colorFor(enc, val, brk) {
   if (val == null) return null;
   if (isCat(enc)) return MPCOL[val] || null;
   const isDiv = typeof enc.div === "function" ? enc.div(state) : enc.div;
   if (isDiv) { const B = (enc.divBrk && enc.divBrk()) || PREM_BRK; let i = 0; while (i < 4 && val > B[i]) i++; return css(DIV[i]); }
-  if (val <= 0) return null;
-  let i = 0; while (i < 4 && val > brk[i]) i++; return css((enc.pal || SEQ)[i]);
+  if (val <= 0 && !(typeof enc.neg === "function" ? enc.neg() : enc.neg)) return null;
+  let i = 0; while (i < brk.length && val > brk[i]) i++; return css(palOf(enc)[i]);
 }
 const visibleGl = () => D.gl.filter(g => g.lat != null && (!state.teh || g.teh === state.teh));
+function brkFor(k) {   // legend class breaks for a theme (shared by map, legend and category export)
+  const enc = ENC[k]; if (!enc) return null;
+  const isDiv = typeof enc.div === "function" ? enc.div(state) : enc.div;
+  if (!isDiv && k === "sales" && state.salesBy === "pct") return [10, 25, 50, 75];
+  return (typeof enc.fixed === "function" ? enc.fixed() : enc.fixed) || quantBreaks(visibleGl().map(enc.v));
+}
+/* one circle per guideline location. Locations without their own boundary that share a village / ward / town
+   centre are fanned out around it (thin lines lead back to the shared point), so every location can be hovered. */
+function drawCircles() {
+  if (!glLayer) return;
+  glLayer.clearLayers();
+  guidelineLabels();
+  return;   // circles are not shown: the map shows guideline boundaries only
+  const enc = ENC[state.active], brk = brkFor(state.active), cv = RND;
+  const isDiv = enc && (typeof enc.div === "function" ? enc.div(state) : enc.div);
+  const title = enc ? (typeof enc.title === "function" ? enc.title() : enc.title) : "";
+  const sel = state.active in CATS ? state.sel[state.active] : null;
+  const groups = new Map();
+  for (const g of visibleGl()) {
+    if (state.glview === "poly" && g.loc_prec === "boundary") continue; // drawn as its guideline polygon instead
+    const k = g.lat + "," + g.lon; (groups.get(k) || groups.set(k, []).get(k)).push(g);
+  }
+  const style = g => {
+    const val = enc ? enc.v(g) : null, fill = enc ? colorFor(enc, val, brk) : css("--ink-2");
+    const dim = !!(enc && enc.only && !(val > 0));
+    const inSel = sel != null && val != null && fill && catOf(val, brk) === sel;
+    let r = noSales() ? 7 : Math.max(4, Math.min(18, 2.2 * Math.sqrt(salesN(g) || 1)));
+    const o = {renderer: cv, radius: r, weight: 1.2, color: css("--surface"), fillColor: fill || css("--surface-2"), fillOpacity: fill ? .88 : .6,
+      ...(fill ? {} : {color: css("--muted"), weight: 1})};
+    if (dim || (sel != null && !inSel)) Object.assign(o, {radius: Math.min(r, 6), fillOpacity: 0, color: "#ffffff", opacity: .45, weight: 1});
+    if (inSel) Object.assign(o, {color: "#ffd400", weight: 2.5, opacity: 1});
+    return {o, val, faint: dim || (sel != null && !inSel)};
+  };
+  const tip = (g, val) => state.active === "mpreg" ? mprTip(g.name, g.id, g) : state.active === "value" ? valueTip(g.name, g.id, g) : state.active === "sales" ? salesTip(g)
+    : noSales() ? inTip(g.name, g.id, g[INSIDE[state.active].gk])
+    : `<b>${esc(g.name)}</b><br>Colony ID: <b>${g.id}</b><br>${esc(g.teh)} · ${fmt(salesN(g))} regs${enc ? `<br>${esc(title)}: <b>${val == null ? "–" : typeof val === "string" ? esc(val) : f1(val) + (isDiv ? "%" : "")}</b>` : ""}`;
+  const items = [];
+  for (const list of groups.values()) {
+    const c = L.latLng(list[0].lat, list[0].lon);
+    const st = list.map(g => ({g, ...style(g)}));
+    if (list.length === 1) { items.push({...st[0], at: c}); continue; }
+    st.forEach(x => { x.o.radius = Math.min(x.o.radius, 10); });
+    const gap = 3, span = st.reduce((a, x) => a + 2 * x.o.radius + gap, 0);
+    const R = Math.max(Math.max(...st.map(x => x.o.radius)) + 6, span / (2 * Math.PI));
+    const cp = map.latLngToLayerPoint(c);
+    let ang = -Math.PI / 2;
+    glLayer.addLayer(L.circleMarker(c, {renderer: cv, radius: 2, weight: 0, fillColor: "#ffffff", fillOpacity: .8, interactive: false}));
+    for (const x of st) {
+      const step = (2 * x.o.radius + gap) / span * 2 * Math.PI, a = ang + step / 2; ang += step;
+      const at = map.layerPointToLatLng(cp.add(L.point(R * Math.cos(a), R * Math.sin(a))));
+      glLayer.addLayer(L.polyline([c, at], {renderer: cv, color: "#ffffff", weight: .8, opacity: x.faint ? .25 : .55, interactive: false}));
+      items.push({...x, at});
+    }
+  }
+  items.sort((a, b) => (b.faint - a.faint) || (b.o.radius - a.o.radius));   // faint first, big under small
+  for (const x of items) {
+    const m = L.circleMarker(x.at, x.o).bindTooltip(tip(x.g, x.val));
+    m.on("click", () => openDetail(x.g));
+    glLayer.addLayer(m);
+  }
+}
 function drawGl() {
   glLayer.clearLayers();
   const enc = ENC[state.active];
   const gls = visibleGl();
-  let brk = enc ? ((typeof enc.fixed === "function" ? enc.fixed() : enc.fixed) || quantBreaks(gls.map(enc.v))) : null;
+  const brk = brkFor(state.active);
   const isDiv = enc && (typeof enc.div === "function" ? enc.div(state) : enc.div);
-  if (enc && !isDiv && state.active === "sales" && state.salesBy === "pct") brk = [10, 25, 50, 75];
-  if (enc && !isDiv && state.active === "value") brk = [0.4, 0.6, 0.75, 0.9];
   const cv = RND;
   const polyMode = state.glview === "poly";
   restylePolys(enc, brk, polyMode);
-  gls.sort((a, b) => b.n - a.n);
-  for (const g of gls) {
-    if (polyMode && g.loc_prec === "boundary") continue; // drawn as its guideline polygon instead
-    const val = enc ? enc.v(g) : null;
-    let fill = enc ? colorFor(enc, val, brk) : css("--ink-2");
-    const r = Math.max(4, Math.min(16, 2.2 * Math.sqrt(salesN(g) || 1)));
-    const m = L.circleMarker([g.lat, g.lon], {renderer: cv, radius: r, weight: 1.2, color: css("--surface"),
-      fillColor: fill || css("--surface-2"), fillOpacity: fill ? .88 : .6, ...(fill ? {} : {color: css("--muted"), weight: 1})});
-    m.bindTooltip(`<b>${esc(g.name)}</b><br>${esc(g.teh)} · ${salesN(g)} regs${enc ? `<br>${esc(typeof enc.title === "function" ? enc.title() : enc.title)}: <b>${val == null ? "–" : f1(val)}${isDiv ? "%" : ""}</b>` : ""}`);
-    m.on("click", () => openDetail(g));
-    glLayer.addLayer(m);
-  }
+  drawCircles();
   drawLegend(enc, brk, isDiv);
 }
 /* ---------------- guideline boundary polygons ---------------- */
@@ -358,18 +460,34 @@ function restylePolys(enc, brk, show) {
     l.options.interactive = ok;
     if (!ok) { l.setStyle({opacity: 0, fillOpacity: 0}); return; }
     let fill = null, fo = .04;
-    if (g && enc) { fill = colorFor(enc, enc.v(g), brk); fo = fill ? .72 : .08; }
-    else if (g) { fill = css("--seq3"); fo = .35; }
+    if (enc && enc.pv) {
+      const v = enc.pv(p); fill = colorFor(enc, v, brk); fo = fill ? (state.active === "access" && state.accBy === "road" ? .35 : .72) : 0;
+      const sel = state.sel[state.active];
+      if (fill && state.active in CATS && sel != null) {
+        if (catOf(v, brk) !== sel) fo = 0;          // other categories: outline only
+        else { l.setStyle({color: "#ffd400", weight: 2.5, opacity: 1, fillColor: fill, fillOpacity: .85}); l.bringToFront(); return; }
+      }
+    }
+    else if (g && enc) { fill = colorFor(enc, enc.v(g), brk); fo = fill ? .72 : enc.only ? 0 : .08; }
+    else if (enc && enc.only) fo = 0;
+    else if (!enc) fo = 0;   // default view: outlines only
     if (state.active === "masterplan" && state.mpBy === "top") fo = 0; // let the zones underneath show; outline only
     l.setStyle({color: line, weight: .6, opacity: onSat ? .55 : .45, fillColor: fill || line, fillOpacity: fo});
   });
 }
 function polyTip(p) {
   const g = D.glById.get(p.id), enc = ENC[state.active];
+  if (!enc) return `<b>${esc(p.n)}</b><br>Colony ID: ${p.id}`;
+  if (state.active in INSIDE) return inTip(p.n, p.id, p[INSIDE[state.active].pk], p);
+  if (state.active === "value") return valueTip(p.n, p.id, g);
+  if (state.active === "mpreg") return mprTip(p.n, p.id, g);
+  if (state.active === "tncp") return tnTip(p.n, p.id, p);
+  if (state.active === "access" && state.accBy === "road") return roadTip(p.n, p.id, p);
+  if (state.active === "sales") return g ? salesTip(g) : `<b>${esc(p.n)}</b><br>Colony ID: <b>${p.id}</b><br>No registrations in the sales report`;
   let v = "";
   if (g && enc) { const val = enc.v(g), isDiv = typeof enc.div === "function" ? enc.div(state) : enc.div;
     v = `<br>${esc(typeof enc.title === "function" ? enc.title() : enc.title)}: <b>${val == null ? "–" : typeof val === "string" ? esc(val) : f1(val) + (isDiv || state.active === "masterplan" ? "%" : "")}</b>`; }
-  return `<b>${esc(p.n)}</b><br>${esc(g ? g.teh : p.t)} · ${g ? salesN(g) + " regs" : "no registrations in report"}${v}
+  return `<b>${esc(p.n)}</b><br>${esc(g ? g.teh : p.t)}${noSales() ? "" : " · " + (g ? salesN(g) + " regs" : "no registrations in report")}${v}
 ${p.mp_top ? `<br>Master Plan: <b>${esc(p.mp_top)}</b>` : ""}
     <br><span class="small">Plot ₹/m² — Res ${rupee(p.r_res)} · Com ${rupee(p.r_com)} · Ind ${rupee(p.r_ind)}</span>`;
 }
@@ -386,7 +504,7 @@ function mpHtml(r) {
 }
 function highlightPoly(id) {
   const pl = polyById.get(id);
-  if (pl) ringLayer.addLayer(L.geoJSON(pl.feature, {style: {color: "#ffd400", weight: 3, fill: false}, interactive: false}));
+  if (pl) ringLayer.addLayer(L.geoJSON(pl.feature, {style: {color: "#ffd400", weight: 3, fill: false}, interactive: false, renderer: SVGTOP, pane: "topPane"}));
 }
 function openPolyDetail(p) {
   ringLayer.clearLayers(); highlightPoly(p.id);
@@ -399,7 +517,7 @@ function drawLegend(enc, brk, isDiv) {
   const el = $("#legend");
   let h = "";
   if (!enc) {
-    h = `<h4>Guideline locations</h4><div class="row"><span class="sw swc" style="background:${css("--ink-2")}"></span>Circle size = registrations</div><div class="small">Tick a theme on the left to colour locations by it.</div>`;
+    h = `<h4>Guideline boundaries</h4><div class="small">Guideline names appear as you zoom in. Tick a theme on the left to colour locations by it.</div>`;
   } else {
     const t = typeof enc.title === "function" ? enc.title() : enc.title;
     h = `<h4>${esc(t)}</h4>`;
@@ -412,14 +530,16 @@ function drawLegend(enc, brk, isDiv) {
     } else {
       const lo = [0, ...brk], hi = [...brk, null];
       const labs = enc.labels && enc.labels();
-      h += (enc.pal || SEQ).map((c, i) => `<div class="row"><span class="sw swc" style="background:${css(c)}"></span>${labs ? labs[i] : hi[i] == null ? "> " + f1(lo[i]) : f1(lo[i]) + " – " + f1(hi[i])}</div>`).join("");
-      h += `<div class="row"><span class="sw swc" style="background:${css("--surface-2")};border:1px solid ${css("--muted")}"></span>${enc.zero || "No data"}</div>`;
+      h += palOf(enc).map((c, i) => `<div class="row"><span class="sw swc" style="background:${css(c)}"></span>${labs ? labs[i] : hi[i] == null ? "> " + f1(lo[i]) : f1(lo[i]) + " – " + f1(hi[i])}</div>`).join("");
+      h += enc.only ? `<div class="small" style="margin-top:2px">${state.active === "tncp" ? "Only guideline boundaries with T&amp;CP layouts are coloured" : state.active in INSIDE ? `Only guideline boundaries with ${INSIDE[state.active].what} inside them are coloured` : "Only guideline locations with " + esc(enc.zero.replace(/^No /, "")).toLowerCase() + " are coloured"}; others are outlined only.</div>`
+        : enc.noZero && enc.noZero() ? "" : `<div class="row"><span class="sw swc" style="background:${css("--surface-2")};border:1px solid ${css("--muted")}"></span>${enc.zero || "No data"}</div>`;
     }
-    if (!isCat(enc)) h += `<div class="small" style="margin-top:4px">${state.glview === "poly" ? "Filled shapes are guideline boundaries; circles are locations without a boundary (sized by registrations)." : "Circle size = registrations."} Click one for its full profile.</div>`;
+    if (!isCat(enc)) h += `<div class="small" style="margin-top:4px">Filled shapes are guideline boundaries. Click one for its full profile.</div>`;
+    if (state.active === "tncp") h += `<div class="row" style="margin-top:6px"><span class="sw" style="background:transparent;border:2px solid #c6ff00"></span>T&amp;CP layout boundary</div>`;
+    if (state.active === "diversion") h += `<div class="row" style="margin-top:6px"><span class="sw" style="background:#ff7a00"></span>Diverted parcel</div>`;
     if (state.active === "builtup") h += `<div class="row" style="margin-top:6px"><span class="sw swc" style="background:${css("--s8")};box-shadow:0 0 0 2px #fff"></span>Agriculture → Built-up (${D.stats.builtup.n_by_from.Agriculture || 0} patches)</div><div class="row"><span class="sw swc" style="background:${css("--s7")};box-shadow:0 0 0 2px #fff"></span>Wasteland → Built-up (${D.stats.builtup.n_by_from.Wasteland || 0} patches)</div>`;
-    if (state.active === "diversion") h += `<div class="row" style="margin-top:6px"><span class="sw" style="background:${css("--s3")}"></span>Diverted settlement parcel</div>`;
     if (state.active === "poi") h += `<div class="row" style="margin-top:6px"><span class="sw swc" style="background:${css("--s1")}"></span>Health</div><div class="row"><span class="sw swc" style="background:${css("--s2")}"></span>Education</div><div class="row"><span class="sw swc" style="background:${css("--s3")}"></span>Bank, govt, market, religious, transport</div><div class="row"><span class="sw swc" style="border:1.5px solid ${css("--ink-2")}"></span>Gram Panchayat HQ</div>`;
-    if (state.active === "access") h += `<div class="row" style="margin-top:6px"><span class="sw" style="background:${css("--s2")};height:3px"></span>Highway / primary / secondary road</div><div class="row"><span class="sw swc" style="background:${css("--s7")}"></span>Bus stop / station</div><div class="row"><span class="sw swc" style="background:${css("--s3")}"></span>Water body / supply</div>`;
+    if (state.active === "access") h += `<div class="row" style="margin-top:6px"><span class="sw" style="background:${css("--r0")};height:4px"></span>NH road</div><div class="row"><span class="sw" style="background:${css("--r1")};height:3px"></span>SH road</div><div class="row"><span class="sw" style="background:${css("--r2")};height:3px"></span>MDR road</div><div class="row"><span class="sw" style="background:#cfd8e3;height:2px"></span>Other road</div>`;
   }
   el.innerHTML = h;
 }
@@ -449,19 +569,142 @@ function regsFiltered() {
 }
 const tehNote = () => state.teh ? `<div class="small">Tehsil filter does not apply here — figures are district-wide (layer has no tehsil field).</div>` : "";
 
+/* inside-boundary themes (built-up change, diversion): categories match the map legend; highlight + Excel export */
+const catOf = (v, brk) => { let i = 0; while (i < brk.length && v > brk[i]) i++; return i; };
+function zoomSel(k) {
+  const sel = state.sel[k]; if (sel == null) return;
+  const fs = inCats(k)[sel].rows.map(r => polyById.get(r["Colony ID"])).filter(Boolean);
+  if (fs.length) { const b = L.latLngBounds([]); fs.forEach(l => b.extend(l.getBounds())); map.fitBounds(b, {padding: [30, 30], maxZoom: 15}); }
+}
+const CATS = {
+  builtup: {...INSIDE.builtup, unit: () => "ha"}, diversion: {...INSIDE.diversion, unit: () => "ha"},
+  sales: {file: "sales_registrations", unit: () => state.salesBy === "n" ? "regs" : "%", gl: true, sumA: "Total registrations", sums: ["Agricultural land", "Plot", "Building"]},
+  tncp: {file: "TnCP_layouts", unit: () => "", catCol: "Category", gl: true, labels: null, sumA: "T&CP layouts", sums: ["Area of layouts (ha)"]},
+  access: {file: "road_category", unit: () => "", catCol: "Best road category", gl: true, labels: ROAD_LABELS, sumA: "Guideline area (ha)", sums: []},
+  mpreg: {file: "masterplan_vs_registrations", unit: () => "", catCol: "Category", gl: true, labels: MPR_LABELS, sumA: "Total registrations", sums: ["Agricultural land", "Plot", "Building", "Mismatched deeds"]},
+  value: {file: "consideration_vs_GV", unit: () => "", catCol: "Category (% of GV)", gl: true, labels: VAL_LABELS, sumA: "Registrations", sums: ["Consideration (₹)", "Guideline value (₹)"]},
+};
+function inCats(k) {
+  const C = CATS[k], u = C.unit(), brk = brkFor(k), lo = [0, ...brk], hi = [...brk, null];
+  const cats = lo.map((l, i) => ({label: k === "tncp" ? TN_LABELS[state.tnBy][i] : C.labels ? C.labels[i] : hi[i] == null ? "> " + f1(l) : f1(l) + " – " + f1(hi[i]), rows: []}));
+  const CAT = C.catCol || `Category (${u})`;
+  if (k === "tncp") {   // T&CP layouts: one row per guideline boundary that has layouts
+    for (const f of D.gl_polys.features) {
+      const p = f.properties, g = D.glById.get(p.id), v = state.tnBy === "n" ? p.tn : p.th;
+      if (!(v > 0) || (state.teh && (g ? g.teh : normTeh(p.t)) !== state.teh)) continue;
+      const i = catOf(v, brk);
+      cats[i].rows.push({_v: v, [CAT]: cats[i].label, "Guideline name": p.n, "Colony ID": p.id, "Tehsil": g ? g.teh : p.t,
+        "T&CP layouts": p.tn, "Area of layouts (ha)": p.th, "Guideline area (ha)": p.ha, "Layout share of boundary (%)": p.ha ? +(100 * p.th / p.ha).toFixed(1) : null,
+        "Application numbers": (p.ta || []).join(", ")});
+    }
+  } else if (k === "access") {   // road category: one row per guideline boundary
+    for (const f of D.gl_polys.features) {
+      const p = f.properties, g = D.glById.get(p.id);
+      if (p.rc == null || (state.teh && (g ? g.teh : normTeh(p.t)) !== state.teh)) continue;
+      cats[p.rc].rows.push({_v: p.ha, [CAT]: cats[p.rc].label, "Guideline name": p.n, "Colony ID": p.id, "Tehsil": g ? g.teh : p.t,
+        "NH / SH / MDR through the boundary": (p.rn || []).join(", "), "Guideline area (ha)": p.ha,
+        "Residential plot rate 2025-26 (₹/m²)": p.r_res ?? null, "Registrations": g ? g.n : 0});
+    }
+  } else if (k === "mpreg") {   // one row per guideline boundary inside the Master Plan
+    for (const g of visibleGl()) {
+      const r = mpReg(g); if (!r || g.loc_prec !== "boundary") continue;
+      cats[r.c].rows.push({_v: r.bad, [CAT]: cats[r.c].label, "Guideline name": g.name, "Colony ID": g.id, "Tehsil": g.teh, "Area": g.area, "Ward / halka": g.ward || "",
+        "Master Plan dominant use": g.mp_top, "Master Plan share of boundary (%)": g.mp_cov,
+        "Total registrations": g.n, "Agricultural land": g.n_agri, "Plot": g.n_plot, "Building": g.n_bldg,
+        "Mismatched deeds": r.bad, "Mismatch rule": r.c < 3 ? `${r.rule} in ${g.mp_top.toLowerCase()} zone` : ""});
+    }
+  } else if (k === "value") {   // one row per mapped guideline location
+    for (const g of visibleGl()) {
+      const v = ENC.value.v(g); if (v == null) continue;
+      const i = catOf(v, brk), c = state.exclAgri ? g.cv_na : g.cv, m = state.exclAgri ? g.mv_na : g.mv;
+      cats[i].rows.push({_v: v, [CAT]: cats[i].label, "Guideline name": g.name, "Colony ID": g.id, "Tehsil": g.teh, "Area": g.area, "Ward / halka": g.ward || "",
+        "Registrations": state.exclAgri ? g.n - g.n_agri : g.n, "Consideration (₹)": c, "Guideline value (₹)": m, "Difference (₹)": c - m,
+        "Difference as % of GV": +v.toFixed(2), "Deeds included": state.exclAgri ? "plot + building" : "all",
+        "Located by": g.loc_prec === "boundary" ? "guideline boundary" : g.loc_prec + " centre"});
+    }
+  } else if (C.gl) {   // sales: one row per mapped guideline location
+    for (const g of visibleGl()) {
+      const v = ENC[k].v(g); if (v == null || !colorFor(ENC[k], v, brk)) continue;
+      const i = catOf(v, brk), tot = g.n - g.n_agri;
+      cats[i].rows.push({_v: v, [CAT]: cats[i].label, "Guideline name": g.name, "Colony ID": g.id, "Tehsil": g.teh, "Area": g.area, "Ward / halka": g.ward || "",
+        [state.salesBy === "n" ? (state.exclAgri ? "Plot + building registrations (category basis)" : "All registrations (category basis)") : "Category basis"]: state.salesBy === "n" ? salesN(g) : "% above GV",
+        "Total registrations": g.n, "Agricultural land": g.n_agri, "Plot": g.n_plot, "Building": g.n_bldg,
+        "% plot+building registered above GV": tot ? +(100 * g.n_above / tot).toFixed(1) : null,
+        "Consideration (₹)": g.cv, "Guideline market value (₹)": g.mv, "Located by": g.loc_prec === "boundary" ? "guideline boundary" : g.loc_prec + " centre"});
+    }
+  } else {
+    const A = C.name + " (ha)";
+    for (const f of D.gl_polys.features) {
+      const p = f.properties, g = D.glById.get(p.id), v = p[C.pk];
+      if (!(v > 0) || (state.teh && (g ? g.teh : normTeh(p.t)) !== state.teh)) continue;
+      const i = catOf(v, brk);
+      cats[i].rows.push({_v: v, [CAT]: cats[i].label, "Guideline name": p.n, "Colony ID": p.id, "Tehsil": g ? g.teh : p.t,
+        [A]: v, "Guideline area (ha)": p.ha, [C.name + " share of boundary (%)"]: p.ha ? +(100 * v / p.ha).toFixed(2) : null,
+        ...(k === "diversion" ? {"Diverted parcels (khasra)": p.dn || 0, ...Object.fromEntries(Object.keys(D.stats.diversion.by_lu).map(c => [LU_NAME(c) + " (ha)", (p.dl || {})[c] || 0]))} : {}),
+        "Master Plan land use": p.mp_top || "", "Residential plot rate 2025-26 (₹/m²)": p.r_res ?? null, "Registrations": g ? g.n : 0});
+    }
+  }
+  cats.forEach(c => { c.rows.sort((a, b) => b._v - a._v); c.rows.forEach(r => delete r._v); });
+  return cats;
+}
+let XLSXP = null;
+const loadXLSX = () => XLSXP ||= new Promise((ok, bad) => { const sc = document.createElement("script");
+  sc.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; sc.onload = () => ok(window.XLSX); sc.onerror = () => { XLSXP = null; bad(new Error("Excel library could not load")); }; document.head.appendChild(sc); });
+async function exportInside(k, which) {
+  let X; try { X = await loadXLSX(); } catch (e) { alert("Could not load the Excel library. Check the internet connection and try again."); return; }
+  const C = CATS[k], u = C.unit(), A = C.sumA || C.name + " (ha)", CAT = C.catCol || `Category (${u})`;
+  const cats = inCats(k), wb = X.utils.book_new(), sheet = rows => { const ws = X.utils.json_to_sheet(rows.length ? rows : [{[CAT]: "No guideline locations in this category"}]);
+    ws["!cols"] = (k === "tncp" ? [22, 40, 11, 16, 12, 18, 18, 18, 60] : k === "access" ? [28, 40, 11, 16, 34, 16, 18, 12] : k === "mpreg" ? [44, 40, 11, 16, 22, 22, 24, 14, 12, 12, 10, 10, 12, 40] : k === "value" ? [20, 40, 11, 16, 22, 22, 12, 18, 18, 18, 14, 14, 18] : C.gl ? [14, 40, 11, 16, 22, 22, 16, 12, 12, 10, 10, 14, 16, 18, 18] : [14, 40, 11, 16, 14, 14, 16, 26, 18, 12]).map(w => ({wch: w})); return ws; };
+  const safe = l => l.replace(/[–>]/g, m => m === ">" ? "over " : "to").replace(/[+()\[\]:*?\/\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 28);
+  const teh = state.teh ? "_" + state.teh.replace(/\W+/g, "") : "";
+  if (which === "all") {
+    X.utils.book_append_sheet(wb, X.utils.json_to_sheet(cats.map(c => ({[CAT]: c.label, "Guideline locations": c.rows.length,
+      [A]: +c.rows.reduce((a, r) => a + r[A], 0).toFixed(2), ...Object.fromEntries((C.sums || []).map(t => [t, c.rows.reduce((a, r) => a + r[t], 0)])), ...(k === "value" ? {"Difference as % of GV": (() => { const cc = c.rows.reduce((a, r) => a + r["Consideration (₹)"], 0), mm = c.rows.reduce((a, r) => a + r["Guideline value (₹)"], 0); return mm ? +(100 * (cc / mm - 1)).toFixed(2) : null; })()} : {})}))), "Summary");
+    cats.forEach(c => X.utils.book_append_sheet(wb, sheet(c.rows), safe(c.label) + (u ? " " + u : "")));
+    X.writeFile(wb, `Indore_${C.file}_by_category${teh}.xlsx`);
+  } else {
+    const c = cats[+which];
+    X.utils.book_append_sheet(wb, sheet(c.rows), safe(c.label) + (u ? " " + u : ""));
+    X.writeFile(wb, `Indore_${C.file}_${safe(c.label).replace(/[%\s]+/g, "_").replace(/_+$/, "")}${u ? "_" + (u === "%" ? "pct" : u) : ""}${teh}.xlsx`);
+  }
+}
+function catPanel(k) {
+  const c = inCats(k), sel = state.sel[k], u = CATS[k].unit(), U = !u ? "" : u === "%" ? "%" : " " + u, pal = palOf(ENC[k]);
+  return `<div class="sec">Highlight &amp; export to Excel by category</div><div class="opt">${c.map((x, i) => `<span class="chip ${sel === i ? "on" : ""}" data-act="ins-${k}-${i}" title="Highlight these ${x.rows.length} guideline locations on the map"><span class="sw swc" style="background:${css(pal[i])};display:inline-block;width:9px;height:9px;margin-right:4px;box-shadow:0 0 0 1px #fff"></span>${esc(x.label)}${U} (${fmt(x.rows.length)}) <span data-act="inx-${k}-${i}" title="Download this category as Excel" style="margin-left:4px;font-weight:700">⬇</span></span>`).join("")}</div>
+    <div class="opt"><span class="chip ${sel == null ? "on" : ""}" data-act="ins-${k}-none">Show all categories</span><span class="chip" data-act="inx-${k}-all">⬇ Excel: all categories (${fmt(c.reduce((a, x) => a + x.rows.length, 0))})</span></div>
+    <div class="small">Click a category to highlight it on the map and zoom to it; ⬇ downloads it as Excel. Categories match the map legend${state.teh ? " for " + esc(state.teh) : ""}.</div>`;
+}
+
 const THEMES = [
   {key: "builtup", t: "Built-up change", src: "LULC 2024→25", body() {
-    const s = D.stats.builtup, gl = visibleGl().filter(g => g.bu_ha > 0).sort((a, b) => b.bu_ha - a.bu_ha);
-    return `<div class="kpis">${kpi(f1(s.ha) + " ha", "New built-up, 2024→25")}${kpi(fmt(s.n), "Change patches")}${kpi(fmt(s.gl_affected), "Guideline locations within 2 km")}${kpi((100 * s.ha / (D.stats.district_area_sqkm * 100)).toFixed(3) + "%", "Share of district area")}</div>
+    const s = D.stats.builtup, gl = visibleGl().filter(g => g.bu_in > 0).sort((a, b) => b.bu_in - a.bu_in);
+    return `<div class="kpis">${kpi(f1(s.ha) + " ha", "New built-up, 2024→25")}${kpi(fmt(s.n), "Change patches")}${kpi(fmt(s.gl_inside), "Guideline boundaries with built-up change")}${kpi((100 * s.ha / (D.stats.district_area_sqkm * 100)).toFixed(3) + "%", "Share of district area")}</div>
     <div class="sec">Converted from</div>${stack([{l: "Agriculture", v: s.by_from.Agriculture || 0, c: css("--s8")}, {l: "Wasteland", v: s.by_from.Wasteland || 0, c: css("--s7")}])}
-    <div class="sec">Guideline locations with most new built-up (2 km)</div>${glList(gl.slice(0, 6), g => f1(g.bu_ha) + " ha")}
+    <div class="sec">Guideline locations with most new built-up (inside boundary)</div>${glList(gl.slice(0, 8), g => f1(g.bu_in) + " ha")}
+    ${catPanel("builtup")}
     <div class="small" style="margin-top:6px">Layer covers ULB (urban body) areas only.</div>${tehNote()}`;
   }},
-  {key: "diversion", t: "Diversion data", src: "Diversion settlement layer", body() {
-    const s = D.stats.diversion, gl = visibleGl().filter(g => g.div_ha > 0).sort((a, b) => b.div_ha - a.div_ha);
-    return `<div class="kpis">${kpi(fmt(s.n), "Diverted parcels")}${kpi(fmt(s.ha) + " ha", "Total diverted area")}${kpi(fmt(s.villages), "Villages with diversion")}${kpi(f1(s.ha / s.n), "Avg parcel size (ha)")}</div>
-    <div class="sec">Top villages by diverted area</div>${bars(s.top_villages.slice(0, 6).map(v => ({l: v.name, v: v.ha, t: fmt(v.ha) + " ha", c: css("--s3")})))}
-    <div class="sec">Guideline locations with most diversion (1 km)</div>${glList(gl.slice(0, 5), g => f1(g.div_ha) + " ha")}${tehNote()}`;
+  {key: "diversion", t: "Diversion data", src: "Diverted khasra parcels (diversion_indore)", body() {
+    const s = D.stats.diversion, gl = visibleGl().filter(g => g.div_in > 0).sort((a, b) => b.div_in - a.div_in);
+    return `<div class="kpis">${kpi(fmt(s.ha) + " ha", "Total diverted area")}${kpi(fmt(s.n), "Diverted khasra parcels")}${kpi(fmt(s.villages), "Villages with diversion")}${kpi(fmt(s.gl_inside), "Guideline boundaries with diverted area")}</div>
+    <div class="sec">By land-use code</div>${bars(Object.entries(s.by_lu).map(([c, x]) => ({l: LU_NAME(c), v: x.ha, t: fmt(x.ha) + " ha · " + fmt(x.n) + " parcels", c: css("--s3")})))}
+    <div class="sec">By Sub-Registrar office</div>${bars(s.by_sro.filter(x => x.n > 2).map(x => ({l: x.name, v: x.ha, t: fmt(x.ha) + " ha · " + fmt(x.n), c: css("--s3")})))}
+    <div class="sec">Top villages by diverted area</div>${bars(s.top_villages.slice(0, 8).map(v => ({l: v.name, v: v.ha, t: fmt(v.ha) + " ha · " + fmt(v.n), c: css("--s3")})))}
+    <div class="sec">Guideline locations with most diverted area (inside boundary)</div>${glList(gl.slice(0, 8), g => f1(g.div_in) + " ha")}
+    ${catPanel("diversion")}
+    <div class="small" style="margin-top:6px">Source: diversion_indore layer, ${fmt(s.n)} diverted khasra parcels in Indore district; area is measured from the parcel shapes. A parcel crossing two guideline boundaries is counted in both.</div>${tehNote()}`;
+  }},
+  {key: "tncp", t: "T&CP layouts", src: "Approved plotted layouts (T&CP / IGRS)", body() {
+    const s = D.stats.tncp, polys = D.gl_polys.features.map(f => f.properties).filter(p => (p.tn || p.th) && (!state.teh || (D.glById.get(p.id)?.teh || normTeh(p.t)) === state.teh));
+    const nL = polys.reduce((a, p) => a + p.tn, 0), ha = state.teh ? polys.reduce((a, p) => a + p.th, 0) : s.ha, avg = state.teh ? (nL ? ha / nL : 0) : s.ha / s.n;
+    const chip = (k, l) => `<span class="chip ${state.tnBy === k ? "on" : ""}" data-act="tb-${k}">${l}</span>`;
+    const lst = (arr, f) => `<ul class="list">${arr.map(p => `<li><span>${esc(p.n)}</span><span>${f(p)}</span></li>`).join("")}</ul>`;
+    return `<div class="opt"><span class="small" style="align-self:center">Colour map by</span>${chip("n", "Number of layouts")}${chip("ha", "Area of layouts")}</div>
+    <div class="kpis">${kpi(fmt(nL), "T&CP approved layouts")}${kpi(fmt(ha) + " ha", "Area of layouts")}${kpi(fmt(polys.filter(p => p.tn).length), "Guideline boundaries with layouts")}${kpi(f1(avg) + " ha", "Average layout size")}</div>
+    <div class="sec">Most layouts</div>${lst(polys.filter(p => p.tn).sort((a, b) => b.tn - a.tn).slice(0, 6), p => fmt(p.tn) + " · " + f1(p.th) + " ha")}
+    <div class="sec">Largest layout area</div>${lst([...polys].sort((a, b) => b.th - a.th).slice(0, 6), p => f1(p.th) + " ha · " + fmt(p.tn))}
+    ${catPanel("tncp")}
+    <div class="small" style="margin-top:6px">${fmt(s.n)} T&amp;CP approved plotted layouts in Indore district (${fmt(s.ha)} ha). Each layout is counted once, in the guideline boundary it overlaps most; layout area is split by the guideline boundaries it actually covers. Revisions with an identical outline are counted once. Green outlines on the map are the layout boundaries.</div>`;
   }},
   {key: "poi", t: "Points of interest", src: "OSM + GP HQ", body() {
     const s = D.stats.poi, cats = Object.entries(s.by_cat).sort((a, b) => b[1] - a[1]);
@@ -486,51 +729,32 @@ const THEMES = [
     <div class="sec">By property type</div>${bars(PROP.map((l, i) => ({l, v: byP[i]})).filter(x => x.v))}
     <div class="sec">By tehsil</div>${bars([...byT].sort((a, b) => b[1] - a[1]).map(([l, v]) => ({l, v})))}
     <div class="sec">Most-registered guideline locations</div>${glList(topC, g => fmt(g._n))}
+    ${catPanel("sales")}
+    <div class="small">Counts are per guideline location (its own boundary or, without one, its village / ward centre); no 1 km / 2 km buffer is used. Categories use ${state.salesBy === "pct" ? "the % of plot + building deeds registered above guideline value" : state.exclAgri ? "plot + building registrations (agricultural land excluded; untick above to include it)" : "all registrations"}; the Excel also lists total, agricultural, plot and building counts.</div>
     <div class="warn">Source has only Plot / Building / Agricultural land — no Residential / Commercial / Industrial split. “Exclude agricultural land” keeps plots + buildings as the closest proxy.</div>`;
   }},
-  {key: "value", t: "Loans vs consideration, guideline & market value", src: "Registration report + loan upload", body() {
+  {key: "value", t: "Consideration vs guideline value", src: "Difference as % of guideline value", body() {
     const R = regsFiltered();
-    let cv = 0, mv = 0; const rat = [];
-    const byP = [[0, 0], [0, 0], [0, 0]];
-    for (const r of R) { cv += r[2]; mv += r[3]; byP[r[4]][0] += r[2]; byP[r[4]][1] += r[3]; if (r[3] > 0) rat.push(r[2] / r[3]); }
-    rat.sort((a, b) => a - b);
-    const med = rat.length ? rat[rat.length >> 1] : null;
-    const BINS = [["< 0.9×", 0, .9], ["0.9–1×", .9, .999], ["= GV", .999, 1.001], ["1–1.2×", 1.001, 1.2], ["1.2–1.5×", 1.2, 1.5], ["> 1.5×", 1.5, 1e9]];
-    const binC = ["--div-neg2", "--div-neg1", "--div-mid", "--div-pos1", "--div-pos2", "--div-pos2"];
-    const bn = BINS.map(([l, a, b], i) => ({l, v: rat.filter(x => x > a && x <= b).length, c: css(binC[i])}));
-    let loanHtml;
-    if (loans) {
-      const L_ = loans.rows.filter(x => (!state.teh || D.glById.get(x.colony).teh === state.teh) && !(state.exclAgri && x.prop === 2));
-      const tl = L_.reduce((a, x) => a + x.loan, 0), tc = L_.reduce((a, x) => a + x.cv, 0), tm = L_.reduce((a, x) => a + x.mv, 0);
-      // market value vs loan check: a loan above the guideline market value is a risk flag
-      const withMv = L_.filter(x => x.mv > 0);
-      const overMv = withMv.filter(x => x.loan > x.mv), overCv = L_.filter(x => x.cv > 0 && x.loan > x.cv);
-      const LB = [["≤ 60%", 0, .6], ["60–80%", .6, .8], ["80–100%", .8, 1], ["100–120%", 1, 1.2], ["> 120%", 1.2, 1e9]];
-      const lbC = ["--div-neg2", "--div-neg1", "--div-mid", "--div-pos1", "--div-pos2"];
-      const lmvBins = LB.map(([l, a, b], i) => ({l, v: withMv.filter(x => x.loan / x.mv > a && x.loan / x.mv <= b).length, c: css(lbC[i])}));
-      const glOver = new Map(); overMv.forEach(x => glOver.set(x.colony, (glOver.get(x.colony) || 0) + 1));
-      const topGl = [...glOver].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => ({...D.glById.get(id), _n: n}));
-      const worst = [...overMv].sort((a, b) => b.loan / b.mv - a.loan / a.mv).slice(0, 8);
-      const chip = (k, l) => `<span class="chip ${state.valueBy === k ? "on" : ""}" data-act="vb-${k}">${l}</span>`;
-      loanHtml = `<div class="kpis">${kpi(fmt(L_.length), "Registrations with a loan")}${kpi(cr(tl), "Total loan amount")}${kpi(pct(tl, tm), "Loan ÷ market value")}${kpi(pct(tl, tc), "Loan ÷ consideration")}</div>
-        <div class="small">${fmt(loans.unmatched)} loan rows did not match a document number.</div>
-        <div class="opt"><span class="small" style="align-self:center">Colour map by</span>${chip("lmv", "Loan ÷ market value")}${chip("ltv", "Loan ÷ consideration")}${chip("prem", "Consideration vs GV")}</div>
-        <div class="sec">Market value vs loan value</div>
-        <div class="kpis">${kpi(`<span style="color:var(--bad)">${fmt(overMv.length)}</span>`, `Loans above market value (${pct(overMv.length, withMv.length)})`)}${kpi(fmt(overCv.length), `Loans above consideration (${pct(overCv.length, L_.length)})`)}</div>
-        ${bars(lmvBins.map(b => ({...b, t: fmt(b.v) + " · " + pct(b.v, withMv.length)})))}
-        ${topGl.length ? `<div class="sec">Guideline locations with most loans above market value</div>${glList(topGl, g => fmt(g._n) + " loans")}` : ""}
-        ${worst.length ? `<div class="sec">Largest loan-to-market-value cases</div><div style="overflow-x:auto"><table class="adm-tbl"><thead><tr><th>Document</th><th>Loan</th><th>Market value</th><th>Loan ÷ MV</th></tr></thead><tbody>
-          ${worst.map(x => `<tr data-gl="${x.colony}" title="${esc(D.glById.get(x.colony)?.name || "")}"><td>${esc(x.doc)}</td><td>${cr(x.loan)}</td><td>${cr(x.mv)}</td><td style="color:var(--bad)">${(100 * x.loan / x.mv).toFixed(0)}%</td></tr>`).join("")}
-          </tbody></table></div><div class="small">Click a row to open its guideline location.</div>` : `<div class="small">No loan exceeds the guideline market value.</div>`}`;
-    } else {
-      loanHtml = `<div class="warn">No loan data was in the supplied files. Upload a CSV with columns <code>doc_num</code> and <code>loan_amount</code> to join loans to registrations.</div>`;
+    let cv = 0, mv = 0; const dif = [];
+    const byP = [[0, 0], [0, 0], [0, 0]], byT = new Map();
+    for (const r of R) {
+      cv += r[2]; mv += r[3]; byP[r[4]][0] += r[2]; byP[r[4]][1] += r[3];
+      const t = D.glById.get(r[1]).teh, x = byT.get(t) || [0, 0]; x[0] += r[2]; x[1] += r[3]; byT.set(t, x);
+      if (r[3] > 0) dif.push(100 * (r[2] / r[3] - 1));
     }
-    return `<div class="kpis">${kpi(cr(cv), "Total consideration")}${kpi(cr(mv), "Guideline market value")}${kpi(pct(cv - mv, mv), "Consideration above GV")}${kpi(med ? med.toFixed(2) + "×" : "–", "Median consideration ÷ GV")}</div>
-    <div class="sec">Consideration ÷ guideline value (registrations)</div>${bars(bn)}
-    <div class="sec">By property type (₹ Cr: consideration / GV)</div>${bars(PROP.map((l, i) => ({l, v: byP[i][0], t: (byP[i][0] / 1e7).toFixed(0) + " / " + (byP[i][1] / 1e7).toFixed(0)})).filter(x => x.v))}
-    <div class="sec">Guideline rate revision (median of colonies)</div><div class="small">avg_col_per median: <b>${f1(D.stats.value.gr_chg_median)}%</b> across ${fmt(D.stats.sales.colonies)} colonies</div>
-    <div class="sec">Loans</div>${loanHtml}
-    <label class="chip" style="display:inline-block;margin-top:4px">Upload loan CSV…<input type="file" accept=".csv,text/csv" id="loanfile" hidden></label>`;
+    dif.sort((a, b) => a - b);
+    const med = dif.length ? dif[dif.length >> 1] : null, pc = (c, m) => m ? 100 * (c / m - 1) : null;
+    const sg = v => v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(1) + "%";
+    const VB = [1, 10, 20], cnt = [0, 0, 0, 0]; dif.forEach(x => cnt[catOf(x, VB)]++);
+    const bn = VAL_LABELS.map((l, i) => ({l, v: cnt[i], t: fmt(cnt[i]) + " · " + pct(cnt[i], dif.length), c: css(["--v1", "--v2", "--v3", "--v4"][i])}));
+    const signBar = (l, c, m) => { const v = pc(c, m); return {l, v: Math.abs(v || 0), t: sg(v), c: css(v == null ? "--muted" : v > 1 ? "--div-pos2" : v < -1 ? "--div-neg2" : "--div-mid")}; };
+    return `<div class="kpis">${kpi(cr(cv), "Total consideration")}${kpi(cr(mv), "Total guideline value (GV)")}${kpi(cr(cv - mv), "Difference (consideration − GV)")}${kpi(sg(pc(cv, mv)), "Difference as % of GV")}</div>
+    <div class="small">Difference % = (consideration − guideline value) ÷ guideline value × 100. Median per deed: <b>${sg(med)}</b>.</div>
+    <div class="sec">Deeds by difference from guideline value</div>${bars(bn)}
+    <div class="sec">Difference as % of GV, by property type</div>${bars(PROP.map((l, i) => byP[i][1] ? signBar(l, ...byP[i]) : null).filter(Boolean))}
+    <div class="sec">Difference as % of GV, by tehsil</div>${bars([...byT].map(([t, [c, m]]) => signBar(t, c, m)).sort((a, b) => parseFloat(b.t) - parseFloat(a.t)))}
+    ${catPanel("value")}
+    <div class="small" style="margin-top:6px">“Till GV” = consideration at, below or up to 1% above guideline value. Consideration = amount stated in the deed; guideline value = market value from the guideline rates. Map colour and hover = difference as % of GV for each guideline location${state.exclAgri ? " (plot + building only; untick “Exclude agricultural land” in Sales to include it)" : ""}.</div>`;
   }},
   {key: "masterplan", t: "Master Plan land use", src: "Indore Master Plan, planning area", body() {
     const s = D.stats.masterplan, tot = s.ha;
@@ -546,6 +770,19 @@ const THEMES = [
     <div class="small">${fmt(s.regs_in_plan)} registrations fall in guideline locations inside the plan; each is counted under its location's dominant use.</div>
     <div class="sec">Consideration above guideline value, by planned use</div>${bars(premRows.sort((a, b) => b.v - a.v))}
     ${tehNote()}`;
+  }},
+  {key: "mpreg", t: "Master Plan vs registrations", src: "Zone use vs property type registered", body() {
+    const gls = visibleGl().filter(g => g.loc_prec === "boundary"), cnt = [0, 0, 0, 0, 0], bad = [0, 0, 0], byT = new Map();
+    for (const g of gls) { const r = mpReg(g); if (!r) continue; cnt[r.c]++; if (r.c < 3) { bad[r.c] += r.bad; byT.set(g.teh, (byT.get(g.teh) || 0) + 1); } }
+    const pal = ["--m1", "--m2", "--m3", "--m4", "--m5"];
+    const top = gls.map(g => ({g, r: mpReg(g)})).filter(x => x.r && x.r.c < 3).sort((a, b) => b.r.bad - a.r.bad).slice(0, 8).map(x => ({...x.g, _b: x.r.bad}));
+    return `<div class="kpis">${kpi(fmt(cnt[0] + cnt[1] + cnt[2]), "Guideline boundaries with a mismatch")}${kpi(fmt(bad[0] + bad[1] + bad[2]), "Mismatched deeds")}${kpi(fmt(cnt[3]), "Zone and registrations consistent")}${kpi(fmt(cnt[4]), "Other zones (not checked)")}</div>
+    <div class="sec">Guideline boundaries by category</div>${bars(MPR_LABELS.map((l, i) => ({l, v: cnt[i], t: fmt(cnt[i]) + (i < 3 ? " · " + fmt(bad[i]) + " deeds" : ""), c: css(pal[i])})))}
+    ${byT.size ? `<div class="sec">Boundaries with a mismatch, by tehsil</div>${bars([...byT].sort((a, b) => b[1] - a[1]).map(([l, v]) => ({l, v, c: css("--m1")})))}` : ""}
+    ${top.length ? `<div class="sec">Most mismatched deeds</div>${glList(top, g => fmt(g._b) + " deeds")}` : ""}
+    ${catPanel("mpreg")}
+    <div class="small" style="margin-top:6px">Rules: residential zone + agricultural land registered; commercial zone + agricultural land registered; industrial zone + agricultural land or plots registered. Zone = the Master Plan use covering most of the guideline boundary (at least a quarter of it).</div>
+    <div class="warn">The sales report records only Plot, Building and Agricultural land, not residential / commercial / industrial use, so “residential registered in a commercial zone” cannot be checked. Only boundaries inside the Master Plan planning area are compared.</div>`;
   }},
   {key: "predict", t: "Predicted rate revision 2026-27", src: "50% sales + 50% location factors", body() {
     const gls = D.gl.filter(g => !state.teh || g.teh === state.teh), n = gls.length;
@@ -566,15 +803,20 @@ const THEMES = [
     <b>Score → revision</b>: &lt;20 0% · 20–35 +5% · 35–50 +10% · 50–65 +15% · 65–80 +20% · 80+ +25%.</div>
     <div class="warn">An indicative model to support the rate committee, not a final rate. The full table with predicted 2026-27 rates is in Indore_Guideline_Prediction_2026-27.xlsx.</div>`;
   }},
-  {key: "access", t: "Accessibility: roads, bus, water", src: "Road layer + OSM", body() {
+  {key: "access", t: "Accessibility: roads, bus, water", src: "Road layer (NH / SH / MDR) + OSM", body() {
     const s = D.stats.access, gls = visibleGl();
-    const rk = s.road_km;
-    const major = ["trunk", "primary", "secondary", "tertiary"].map(k => ({l: k[0].toUpperCase() + k.slice(1), v: (rk[k] || 0) + (rk[k + "_link"] || 0), t: fmt((rk[k] || 0) + (rk[k + "_link"] || 0)) + " km", c: css("--s2")}));
     const n = gls.length;
     const c1 = gls.filter(g => g.d_major <= 1000).length, c2 = gls.filter(g => g.d_bus <= 2000).length, c3 = gls.filter(g => g.d_water <= 1000).length;
     const worst = [...gls].sort((a, b) => a.acc - b.acc).filter(g => salesN(g) >= 5).slice(0, 5);
-    return `<div class="kpis">${kpi(fmt(s.road_km_total) + " km", "Total road network")}${kpi(fmt(s.bus_stops), "Bus stops / stations mapped")}${kpi(pct(c1, n), "Locations ≤1 km from major road")}${kpi(pct(c3, n), "Locations ≤1 km from water source")}</div>
-    <div class="sec">Major road length</div>${bars(major)}
+    const chip = (k, l) => `<span class="chip ${state.accBy === k ? "on" : ""}" data-act="ab-${k}">${l}</span>`;
+    const nums = pre => s.km_by_num.filter(x => x.r.startsWith(pre) && x.km >= 1).map(x => ({l: x.r, v: x.km, t: f1(x.km) + " km", c: css("--r" + {NH: 0, SH: 1, MD: 2}[pre.slice(0, 2)])}));
+    return `<div class="opt"><span class="small" style="align-self:center">Colour map by</span>${chip("road", "Road category")}${chip("score", "Accessibility score")}</div>
+    <div class="kpis">${kpi(fmt(s.km_by_cat["National Highway (NH)"]) + " km", "National Highways")}${kpi(fmt(s.km_by_cat["State Highway (SH)"]) + " km", "State Highways")}${kpi(fmt(s.km_by_cat["Major District Road (MDR)"]) + " km", "Major District Roads")}${kpi(fmt(s.road_km_total) + " km", "Total road network")}</div>
+    <div class="sec">Road length by category</div>${bars(s.rcat.map((l, i) => ({l, v: s.km_by_cat[l], t: fmt(s.km_by_cat[l]) + " km", c: css("--r" + i)})))}
+    <div class="sec">National Highways</div>${bars(nums("NH"))}
+    <div class="sec">State Highways</div>${bars(nums("SH"))}
+    <details><summary class="small" style="cursor:pointer">Major District Roads (${nums("MDR").length})</summary>${bars(nums("MDR"))}</details>
+    ${state.accBy === "road" ? catPanel("access") : ""}
     <div class="sec">Guideline locations served (${fmt(n)} mapped)</div>${bars([{l: "Major road ≤1 km", v: c1, t: pct(c1, n)}, {l: "Bus stop ≤2 km", v: c2, t: pct(c2, n)}, {l: "Water ≤1 km", v: c3, t: pct(c3, n)}])}
     <div class="sec">Least accessible active locations</div>${glList(worst, g => g.acc + "/100")}
     <div class="small" style="margin-top:6px">Score = major-road distance 30 + road density 20 + bus-stop distance 25 + water-source distance 25.</div>
@@ -589,11 +831,41 @@ function renderThemes() {
 }
 function toggleTheme(k, force) {
   const on = force ?? !state.on.has(k);
+  state.sel[k] = null; // a theme always opens showing all categories
   if (on) { state.on.add(k); state.active = k; layers[k] && layers[k].addTo(map); }
   else { state.on.delete(k); layers[k] && map.removeLayer(layers[k]); if (state.active === k) state.active = [...state.on].pop() || null; }
   glLayer.eachLayer(() => {}); renderThemes(); drawGl(); glLayer.bringToFront?.();
 }
 /* ---------------- admin boundaries panel ---------------- */
+let GLLBL = null;
+function guidelineLabels() {   // guideline names on the default (no theme) map: only where they fit without overlapping
+  if (!GLLBL) return;
+  GLLBL.clearLayers();
+  if (ENC[state.active] || state.glview !== "poly" || map.getZoom() < 12) return;
+  const vb = map.getBounds(), cand = [];
+  polyLayer.eachLayer(l => {
+    const p = l.feature.properties, g = D.glById.get(p.id), bb = l.getBounds();
+    if (!vb.intersects(bb) || (state.teh && (g ? g.teh : normTeh(p.t)) !== state.teh)) return;
+    const at = g && g.loc_prec === "boundary" && g.lat != null ? L.latLng(g.lat, g.lon) : bb.getCenter();
+    if (!vb.contains(at)) return;
+    const nw = map.latLngToContainerPoint(bb.getNorthWest()), se = map.latLngToContainerPoint(bb.getSouthEast());
+    const w = se.x - nw.x, h = se.y - nw.y;
+    if (w < 28 || h < 12) return;                       // boundary too small on screen to carry a name
+    cand.push({p, at, size: w * h, w});
+  });
+  cand.sort((a, b) => b.size - a.size);                 // larger boundaries get their names first
+  const placed = [];
+  for (const c of cand) {
+    if (placed.length >= 250) break;
+    let txt = c.p.n.replace(/\s+/g, " ").trim();
+    if (txt.length > 28) txt = txt.slice(0, 26).trim() + "…";
+    const pt = map.latLngToContainerPoint(c.at), bw = Math.min(txt.length * 5.6, 150) + 6, bh = 14;
+    const box = {x0: pt.x - bw / 2, x1: pt.x + bw / 2, y0: pt.y - bh / 2, y1: pt.y + bh / 2};
+    if (placed.some(q => box.x0 < q.x1 && box.x1 > q.x0 && box.y0 < q.y1 && box.y1 > q.y0)) continue;
+    placed.push(box);
+    GLLBL.addLayer(L.marker(c.at, {pane: "topPane", interactive: false, keyboard: false, icon: L.divIcon({className: "adm-lbl g", html: `<span>${esc(txt)}</span>`, iconSize: null})}));
+  }
+}
 function villageLabels() {
   ADM.vlabels.clearLayers();
   if (!admOn.has("village") || map.getZoom() < 13) return;
@@ -645,10 +917,15 @@ $("#themes").addEventListener("click", e => {
   const chip = e.target.closest("[data-act]");
   if (chip) {
     const a = chip.dataset.act;
+    if (a.startsWith("inx-")) { const [, k, w] = a.split("-"); exportInside(k, w); return; }
+    if (a.startsWith("ins-")) { const [, k, w] = a.split("-"), i = w === "none" ? null : +w; state.sel[k] = state.sel[k] === i ? null : i; renderThemes(); drawGl(); zoomSel(k); return; }
+    if (a === "agri" || a.startsWith("sb-")) state.sel.sales = null;
     if (a === "agri") state.exclAgri = !state.exclAgri;
     if (a === "sb-n") state.salesBy = "n"; if (a === "sb-pct") state.salesBy = "pct";
     if (a.startsWith("mp-")) state.mpBy = a.slice(3);
     if (a === "pb-pct") state.predBy = "pct"; if (a === "pb-score") state.predBy = "score";
+    if (a === "tb-n" || a === "tb-ha") { state.tnBy = a.slice(3); state.sel.tncp = null; }
+    if (a === "ab-road" || a === "ab-score") { state.accBy = a.slice(3); state.sel.access = null; }
     if (a === "vb-prem") state.valueBy = "prem"; if (a === "vb-ltv") state.valueBy = "ltv"; if (a === "vb-lmv") state.valueBy = "lmv";
     renderThemes(); drawGl(); return;
   }
@@ -690,13 +967,14 @@ function openDetail(g, fly) {
   ringLayer.clearLayers();
   $("#d-title").textContent = g.name;
   $("#d-sub").innerHTML = `${esc(g.teh)} · ${esc(g.area)}${g.ward ? " · " + esc(g.ward) : ""} · Guideline ID ${g.id}`;
-  let h = "";
+  if (!(GROUP && GROUP.includes(g))) GROUP = null;
+  let h = GROUP ? `<div style="margin-bottom:6px"><span class="chip" data-back="1">← Back to ${GROUP.length} locations at this point</span></div>` : "";
   if (g.lat == null) h += `<div class="warn">This guideline location could not be placed on the map (no matching village / ward name), so spatial themes are blank. Sales & value figures are complete.</div>`;
   else {
     h += `<span class="pill">Located by: ${esc(g.loc_src)}${!["colony", "boundary"].includes(g.loc_prec) ? " (" + g.loc_prec + "-level, approximate)" : ""}</span>`;
     if (fly) map.flyTo([g.lat, g.lon], Math.max(map.getZoom(), 13), {duration: .6});
-    ringLayer.addLayer(L.circle([g.lat, g.lon], {radius: 1000, color: css("--accent"), weight: 1.5, fill: false, dashArray: "4 4", interactive: false}));
-    ringLayer.addLayer(L.circle([g.lat, g.lon], {radius: 2000, color: css("--muted"), weight: 1, fill: false, dashArray: "2 6", interactive: false}));
+    if (["poi", "access"].includes(state.active)) ringLayer.addLayer(L.circle([g.lat, g.lon], {radius: 1000, color: css("--accent"), weight: 1.5, fill: false, dashArray: "4 4", interactive: false, renderer: SVGTOP, pane: "topPane"}));
+    if (["poi", "access"].includes(state.active)) ringLayer.addLayer(L.circle([g.lat, g.lon], {radius: 2000, color: css("--muted"), weight: 1, fill: false, dashArray: "2 6", interactive: false, renderer: SVGTOP, pane: "topPane"}));
   }
   h += ratesHtml(g) + mpHtml(g);
   if (g.gl_ha) h += `<div class="small">Guideline area: ${f1(g.gl_ha)} ha</div>`;
@@ -704,13 +982,15 @@ function openDetail(g, fly) {
   const sec = (n, t, body) => `<div class="sec">${n}. ${t}</div>${body}`;
   const dl = rows => `<dl class="dl">${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>`;
   if (g.lat != null) {
-    h += sec(1, "Built-up change", dl([["New built-up 2024→25 within 2 km", f1(g.bu_ha) + " ha"]]));
-    h += sec(2, "Diversion", dl([["Diverted parcels within 1 km", fmt(g.div_n)], ["Diverted area within 1 km", f1(g.div_ha) + " ha"]]));
+    h += sec(1, "Built-up change", dl([["New built-up 2024→25 inside guideline boundary", g.bu_in == null ? "– (no boundary)" : f1(g.bu_in) + " ha"]]));
+    const P_ = polyById.get(g.id)?.feature.properties;
+    if (P_ && P_.tn) h += `<div class="sec">T&amp;CP approved layouts</div>` + dl([["Number of layouts", fmt(P_.tn)], ["Area of layouts", f1(P_.th) + " ha"]]);
+    h += sec(2, "Diversion", dl([["Diverted area inside guideline boundary", g.div_in == null ? "– (no boundary)" : f1(g.div_in) + " ha"], ...(g.div_pc ? [["Diverted khasra parcels", fmt(g.div_pc)], ...Object.entries(g.div_lu || {}).sort().map(([c, v]) => [LU_NAME(c), f1(v) + " ha"])] : [])]));
     h += sec(3, "Points of interest (1 km)", g.poi_n ? dl(Object.entries(g.poi).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, v])) : `<div class="small">None mapped within 1 km</div>`);
   }
+  if (!noSales()) {
   h += sec(4, "Sales / registrations", dl([["Total registrations", fmt(g.n)], ["Plot / Building / Agri", `${g.n_plot} / ${g.n_bldg} / ${g.n_agri}`], [">1% above guideline value (plot+bldg)", `${g.n_above} (${pct(g.n_above, tot)})`], [">1% below guideline value", `${g.n_below} (${pct(g.n_below, tot)})`]]));
-  const L_ = loans?.byGl.get(g.id);
-  h += sec(5, "Consideration, guideline value & loans", dl([["Consideration (all)", cr(g.cv)], ["Guideline market value (all)", cr(g.mv)], ["Consideration vs GV", (g.mv ? ((g.cv / g.mv - 1) * 100).toFixed(1) : "–") + "%"], ["Median premium per deed", g.prem_med == null ? "–" : f1(g.prem_med) + "%"], ["Guideline rate revision (avg_col_per)", f1(g.gr_chg) + "%"], ["Loans matched", L_ ? fmt(L_.n) : (loans ? "0" : "no loan file loaded")], ...(L_ ? [["Median loan ÷ market value", L_.lmv == null ? "–" : (L_.lmv * 100).toFixed(0) + "%"], ["Median loan ÷ consideration", L_.ltv == null ? "–" : (L_.ltv * 100).toFixed(0) + "%"], ["Loans above market value", `<span style="color:var(--bad)">${fmt(L_.over)}</span>`]] : [])]));
+  h += sec(5, "Consideration vs guideline value", dl([["Consideration (all deeds)", cr(g.cv)], ["Guideline market value (all deeds)", cr(g.mv)], ["Difference (consideration − GV)", (g.cv >= g.mv ? "+" : "−") + lakhCr(Math.abs(g.cv - g.mv))], ["Difference as % of GV", `<b>${g.mv ? ((g.cv / g.mv - 1) * 100 > 0 ? "+" : "") + ((g.cv / g.mv - 1) * 100).toFixed(1) + "%" : "–"}</b>`], ["Median premium per deed (plot + building)", g.prem_med == null ? "–" : f1(g.prem_med) + "%"]]));
   if (g.lat != null) h += sec(6, "Accessibility", dl([["Score", `<b>${g.acc}</b>/100`], ["Nearest major road", dist(g.d_major)], ["Nearest any road", dist(g.d_road)], ["Road length within 1 km", f1(g.road_km) + " km"], ["Nearest bus stop", dist(g.d_bus)], ["Nearest water source", dist(g.d_water)]]));
   if (g.score != null) {
     const nx = (v, rnd) => v == null ? "–" : rupee(Math.round(v * (1 + g.pred_pct / 100) / rnd) * rnd);
@@ -719,23 +999,41 @@ function openDetail(g, fly) {
       ...(g.r_res != null ? [["Residential plot 2026-27 (₹/m²)", nx(g.r_res, 100)], ["Commercial plot 2026-27 (₹/m²)", nx(g.r_com, 100)], ["RCC building 2026-27 (₹/m²)", nx(g.r_rcc, 100)], ["Agri irrigated 2026-27 (₹/ha)", nx(g.r_agi, 1000)]] : [])]))
       + (g.pred_flag ? `<div class="warn">${esc(g.pred_flag)}</div>` : "");
   }
+  }
   $("#d-body").innerHTML = h;
   $("#detail").classList.add("open");
   highlightPoly(g.id);
 }
+let GROUP = null;
+function openGroup(list) {
+  GROUP = list; ringLayer.clearLayers();
+  const g0 = list[0], enc = ENC[state.active], title = enc ? (typeof enc.title === "function" ? enc.title() : enc.title) : "";
+  const isDiv = enc && (typeof enc.div === "function" ? enc.div(state) : enc.div);
+  $("#d-title").textContent = `${list.length} guideline locations at one point`;
+  $("#d-sub").innerHTML = `${esc(g0.teh)} · placed at ${esc(g0.loc_prec)} level (${esc(g0.loc_src)})`;
+  $("#d-body").innerHTML = `<div class="small">These locations have no guideline boundary of their own, so they share their ${esc(g0.loc_prec)} centre. Click one for its full profile.</div>
+    <ul class="list" style="margin-top:6px">${list.map(g => `<li data-grp="${g.id}"><span>${esc(g.name)}${noSales() ? "" : ` <span class="small">${fmt(salesN(g))} regs</span>`}</span><span>${enc ? (v => v == null ? "–" : f1(v) + (isDiv ? "%" : ""))(enc.v(g)) : ""}</span></li>`).join("")}</ul>
+    ${enc ? `<div class="small" style="margin-top:4px">Right column: ${esc(title)}</div>` : ""}`;
+  $("#detail").classList.add("open");
+  if (["poi", "access"].includes(state.active)) ringLayer.addLayer(L.circle([g0.lat, g0.lon], {radius: 1000, color: css("--accent"), weight: 1.5, fill: false, dashArray: "4 4", interactive: false, renderer: SVGTOP, pane: "topPane"}));
+}
+$("#d-body").addEventListener("click", e => {
+  const li = e.target.closest("[data-grp]"); if (li) { openDetail(D.glById.get(+li.dataset.grp)); return; }
+  if (e.target.closest("[data-back]") && GROUP) openGroup(GROUP);
+});
 $("#d-close").onclick = () => { $("#detail").classList.remove("open"); ringLayer.clearLayers(); };
 
 /* ---------------- header controls ---------------- */
 function initControls() {
   const tehs = [...new Set(D.gl.map(g => g.teh))].sort();
   $("#teh").innerHTML += tehs.map(t => `<option>${esc(t)}</option>`).join("");
-  $("#glview").onchange = e => { state.glview = e.target.value; drawGl(); };
-  $("#teh").onchange = e => { state.teh = e.target.value; renderThemes(); drawGl();
+
+  $("#teh").onchange = e => { state.teh = e.target.value; state.sel = {}; renderThemes(); drawGl();
     const pts = visibleGl(); if (pts.length) map.fitBounds(L.latLngBounds(pts.map(g => [g.lat, g.lon])), {padding: [30, 30], maxZoom: 13}); };
   $("#gl-list").innerHTML = D.gl.map(g => `<option value="${esc(g.name)} · ${esc(g.teh)} #${g.id}">`).join("");
   $("#q").onchange = e => { const m = e.target.value.match(/#(\d+)$/); const g = m ? D.glById.get(+m[1]) : D.gl.find(x => x.name.toLowerCase() === e.target.value.toLowerCase()); if (g) openDetail(g, true); };
   const s = D.stats.geocode;
-  $("#coverage").innerHTML = `<b>${fmt(s.colonies)}</b> guideline locations, <b>${fmt(s.regs)}</b> registrations. <b>${fmt(s.located)}</b> locations (${pct(s.regs_located, s.regs)} of registrations) are placed on the map — ${fmt(s.by_prec.boundary || 0)} by their guideline boundary (GL 2025-26), ${fmt(s.by_prec.colony)} at village/colony level, ${fmt(s.by_prec.ward)} at city-ward level, ${fmt(s.by_prec.town || 0)} at town level. Tick a theme to see district statistics.`;
+  $("#coverage").innerHTML = `<b>${fmt(s.colonies)}</b> guideline locations, <b>${fmt(s.regs)}</b> registrations. <b>${fmt(s.by_prec.boundary || 0)}</b> are drawn by their guideline boundary (GL 2025-26). ${fmt(s.colonies - (s.by_prec.boundary || 0))} have no boundary in the GL shapefile, so they are not drawn on the map; their figures are still counted in the theme statistics. Tick a theme to see district statistics.`;
 }
 
 /* ---------------- demo sign-in (client-side only, not real security) ---------------- */
