@@ -186,7 +186,7 @@ aside{overflow-y:auto;background:var(--surface);border-right:1px solid var(--gri
     <div class="mapwrap">
       <div id="map"></div>
       <div class="legend" id="legend"></div>
-      <div class="detail" id="detail"><div class="dh"><h3 id="d-title"></h3><div class="small" id="d-sub"></div><button class="x" id="d-close" aria-label="Close">×</button></div><div class="db" id="d-body"></div></div>
+      <div class="detail" id="detail"><div class="dh"><h3 id="d-title"></h3><div class="small" id="d-sub"></div><button class="x" id="d-close" aria-label="Close">×</button><button type="button" class="chip" id="d-pdf" style="margin-top:6px;font-size:11px;padding:2px 9px" title="Download this profile as PDF">⬇ PDF</button></div><div class="db" id="d-body"></div></div>
       <div class="loading" id="loading">Loading Indore layers…</div>
     </div>
   </div>
@@ -203,7 +203,7 @@ const dist = m => m == null ? "–" : m < 1000 ? Math.round(m) + " m" : (m / 100
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 const PROP = ["Plot", "Building", "Agricultural land"];
 
-let D = {}, MPCOL = {}, ADM = {}, SVGTOP, admOn = new Set(["district"]), map, RND, glLayer, ringLayer, polyLayer, polyById = new Map(), layers = {}, state = {active: null, on: new Set(), teh: "", exclAgri: true, salesBy: "n", valueBy: "prem", glview: "poly", mpBy: "top", predBy: "pct", accBy: "road", tnBy: "n", sel: {}}, loans = null;
+let D = {}, MPCOL = {}, ADM = {}, SVGTOP, admOn = new Set(["district"]), map, RND, glLayer, ringLayer, polyLayer, polyById = new Map(), layers = {}, state = {active: null, on: new Set(), teh: "", exclAgri: true, salesBy: "n", valueBy: "prem", glview: "poly", mpBy: "top", predBy: "pct", accBy: "road", tnBy: "n", expFmt: "xlsx", sel: {}}, loans = null;
 
 async function load() {
   const names = ["stats", "gl_polys", "masterplan", "tehsils", "villages", "guidelines", "registrations", "boundary", "builtup", "diversion", "tncp", "roads", "pois", "bus", "water", "sro"];
@@ -262,11 +262,11 @@ function initMap() {
     onEachFeature: (f, l) => l.bindTooltip(`<b>Diverted parcel</b><br>Village: <b>${esc(f.properties.v)}</b><br>Khasra: <b>${esc(f.properties.k)}</b><br>${LU_NAME(f.properties.lu)} · ${f1(f.properties.ha)} ha<br>SRO: ${esc(f.properties.s)}`, {sticky: true})});
   layers.builtup = L.geoJSON(D.builtup, {renderer: svgTop, pane: "topPane",
     style: f => ({color: "#ffffff", weight: 1.5, fillColor: buCol(f.properties), fillOpacity: .85}),
-    onEachFeature: (f, l) => l.bindTooltip(`<b>${f.properties.from} → ${f.properties.to}</b><br>${f1(f.properties.ha)} ha (2024→2025)`)
+    onEachFeature: (f, l) => l.bindTooltip(`<b>${f.properties.from} → ${f.properties.to}</b><br>${f1(f.properties.ha)} ha`)
   });
   // patches are tiny at district zoom: a solid marker at each patch keeps them visible
   L.geoJSON(D.builtup).eachLayer(l => { const p = l.feature.properties; L.circleMarker(l.getBounds().getCenter(), {renderer: svgTop, pane: "topPane", radius: 7, weight: 2, color: "#ffffff", fillColor: buCol(p), fillOpacity: 1})
-    .bindTooltip(`<b>${p.from} → ${p.to}</b><br>${f1(p.ha)} ha (2024→2025)`).addTo(layers.builtup); });
+    .bindTooltip(`<b>${p.from} → ${p.to}</b><br>${f1(p.ha)} ha`).addTo(layers.builtup); });
   const POICOL = {Health: "--s1", Education: "--s2", "GP HQ": "--gray"};
   layers.poi = L.layerGroup(D.pois.map(([la, lo, c, n, s]) => L.circleMarker([la, lo], {renderer: canvas, radius: c === "GP HQ" ? 4 : 3.5, weight: c === "GP HQ" ? 1.5 : 1,
       color: css("--surface"), fillColor: css(POICOL[c] || "--s3"), fillOpacity: c === "GP HQ" ? .2 : .9, ...(c === "GP HQ" ? {color: css("--ink-2")} : {})})
@@ -652,35 +652,108 @@ function inCats(k) {
 let XLSXP = null;
 const loadXLSX = () => XLSXP ||= new Promise((ok, bad) => { const sc = document.createElement("script");
   sc.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; sc.onload = () => ok(window.XLSX); sc.onerror = () => { XLSXP = null; bad(new Error("Excel library could not load")); }; document.head.appendChild(sc); });
+let PDFP = null;
+const loadScript = src => new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = src; sc.onload = ok; sc.onerror = () => bad(new Error("could not load " + src)); document.head.appendChild(sc); });
+const loadPDF = () => PDFP ||= loadScript("https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js")
+  .then(() => loadScript("https://cdn.jsdelivr.net/npm/jspdf-autotable@5.0.9/dist/jspdf.plugin.autotable.min.js")).then(() => window.jspdf.jsPDF)
+  .catch(e => { PDFP = null; throw e; });
+/* the built-in PDF fonts cover Latin-1 only, so symbols outside it are spelt out */
+const pdfText = v => String(v ?? "").replace(/₹(?=\/)/g, "Rs").replace(/₹\s?/g, "Rs. ").replace(/→/g, "->").replace(/≤/g, "<=").replace(/≥/g, ">=").replace(/≈/g, "~")
+  .replace(/[−–—]/g, "-").replace(/×/g, "x").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, "...").replace(/[^\x20-\x7E\xA0-\xFF\n]/g, "");
+const pdfCell = (v, col = "") => v == null || v === "" ? "" : typeof v === "number" && /\bID\b/.test(col) ? String(v) : typeof v === "number" ? v.toLocaleString("en-IN", {maximumFractionDigits: 2}) : pdfText(v);
+function pdfHead(doc, title, sub) {
+  doc.setFont("helvetica", "bold"); doc.setFontSize(14); doc.text(pdfText(title), 14, 16);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(90); doc.text(pdfText(sub), 14, 22); doc.setTextColor(0);
+}
+function pdfFoot(doc, note) {
+  const n = doc.getNumberOfPages(), w = doc.internal.pageSize.getWidth(), h = doc.internal.pageSize.getHeight();
+  note = pdfText(note + " · generated " + new Date().toLocaleString("en-IN", {dateStyle: "medium", timeStyle: "short"}));
+  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7); doc.setTextColor(120); doc.text(note, 14, h - 7); doc.text(`Page ${i} of ${n}`, w - 14, h - 7, {align: "right"}); }
+}
+async function pdfTables(title, sub, sheets, file, foot) {
+  let J; try { J = await loadPDF(); } catch (e) { alert("Could not load the PDF library. Check the internet connection and try again."); return; }
+  const doc = new J({orientation: "landscape", unit: "mm", format: "a4", compress: true});
+  pdfHead(doc, title, sub);
+  let y = 28;
+  sheets.forEach((s, i) => {
+    if (i > 0 && y > doc.internal.pageSize.getHeight() - 40) { doc.addPage(); y = 16; }
+    doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.text(pdfText(`${s.name} (${s.rows.length} row${s.rows.length === 1 ? "" : "s"})`), 14, y);
+    const cols = s.rows.length ? Object.keys(s.rows[0]) : ["Result"], many = cols.length > 9;
+    doc.autoTable({startY: y + 2, head: [cols.map(pdfText)], body: s.rows.length ? s.rows.map(r => cols.map(c => pdfCell(r[c], c))) : [["No guideline locations in this category"]],
+      theme: "grid", margin: {left: 10, right: 10, bottom: 14}, styles: {fontSize: many ? 6 : 7.5, cellPadding: 1.2, overflow: "linebreak"},
+      headStyles: {fillColor: [42, 120, 214], textColor: 255, fontSize: many ? 6 : 7.5}, alternateRowStyles: {fillColor: [245, 245, 242]}});
+    y = doc.lastAutoTable.finalY + 10;
+  });
+  pdfFoot(doc, foot); doc.save(file);
+}
+/* location profile: the open detail panel, section by section */
+async function profilePdf() {
+  let J; try { J = await loadPDF(); } catch (e) { alert("Could not load the PDF library. Check the internet connection and try again."); return; }
+  const secs = []; let cur = {t: "Location", rows: [], notes: []}; secs.push(cur);
+  for (const el of $("#d-body").children) {
+    if (el.classList.contains("sec")) { cur = {t: el.textContent.trim(), rows: [], notes: []}; secs.push(cur); }
+    else if (el.matches("dl.dl")) { const dt = el.querySelectorAll("dt"), dd = el.querySelectorAll("dd"); dt.forEach((d, i) => cur.rows.push([d.textContent.trim(), dd[i] ? dd[i].textContent.trim() : ""])); }
+    else if (el.classList.contains("bars")) el.querySelectorAll(".bar").forEach(b => cur.rows.push([b.querySelector(".bl").textContent.trim(), b.querySelector(".bv").textContent.trim()]));
+    else if (el.textContent.trim() && !el.querySelector("[data-back]")) cur.notes.push(el.textContent.trim());
+  }
+  const doc = new J({orientation: "portrait", unit: "mm", format: "a4", compress: true}), title = $("#d-title").textContent;
+  pdfHead(doc, title, $("#d-sub").textContent);
+  let y = 28;
+  for (const s of secs) {
+    if (!s.rows.length && !s.notes.length) continue;
+    if (y > doc.internal.pageSize.getHeight() - 30) { doc.addPage(); y = 16; }
+    doc.setFont("helvetica", "bold"); doc.setFontSize(10); doc.text(pdfText(s.t), 14, y); y += 2;
+    if (s.rows.length) { doc.autoTable({startY: y, body: s.rows.map(([a, b]) => [pdfText(a), pdfText(b)]), theme: "plain", margin: {left: 14, right: 14, bottom: 14},
+      styles: {fontSize: 8.5, cellPadding: 1.1}, columnStyles: {0: {textColor: 80}, 1: {halign: "right"}}}); y = doc.lastAutoTable.finalY + 5; }
+    for (const n of s.notes) { doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(90);
+      const lines = doc.splitTextToSize(pdfText(n), doc.internal.pageSize.getWidth() - 28); doc.text(lines, 14, y + 3); doc.setTextColor(0); y += 5 + lines.length * 4; }
+  }
+  pdfFoot(doc, "Indore Guideline Atlas · location profile · for official use");
+  doc.save(`Indore_profile_${title.replace(/\W+/g, "_").replace(/^_|_$/g, "")}.pdf`);
+}
 async function exportInside(k, which) {
-  let X; try { X = await loadXLSX(); } catch (e) { alert("Could not load the Excel library. Check the internet connection and try again."); return; }
+  const pdf = state.expFmt === "pdf";
   const C = CATS[k], u = C.unit(), A = C.sumA || C.name + " (ha)", CAT = C.catCol || `Category (${u})`;
-  const cats = inCats(k), wb = X.utils.book_new(), sheet = rows => { const ws = X.utils.json_to_sheet(rows.length ? rows : [{[CAT]: "No guideline locations in this category"}]);
-    ws["!cols"] = (k === "tncp" ? [22, 40, 11, 16, 12, 18, 18, 18, 60] : k === "access" ? [28, 40, 11, 16, 34, 16, 18, 12] : k === "mpreg" ? [44, 40, 11, 16, 22, 22, 24, 14, 12, 12, 10, 10, 12, 40] : k === "value" ? [20, 40, 11, 16, 22, 22, 12, 18, 18, 18, 14, 14, 18] : C.gl ? [14, 40, 11, 16, 22, 22, 16, 12, 12, 10, 10, 14, 16, 18, 18] : [14, 40, 11, 16, 14, 14, 16, 26, 18, 12]).map(w => ({wch: w})); return ws; };
+  const cats = inCats(k);
   const safe = l => l.replace(/[–>]/g, m => m === ">" ? "over " : "to").replace(/[+()\[\]:*?\/\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 28);
   const teh = state.teh ? "_" + state.teh.replace(/\W+/g, "") : "";
+  const sheets = []; let base;
   if (which === "all") {
-    X.utils.book_append_sheet(wb, X.utils.json_to_sheet(cats.map(c => ({[CAT]: c.label, "Guideline locations": c.rows.length,
-      [A]: +c.rows.reduce((a, r) => a + r[A], 0).toFixed(2), ...Object.fromEntries((C.sums || []).map(t => [t, c.rows.reduce((a, r) => a + r[t], 0)])), ...(k === "value" ? {"Difference as % of GV": (() => { const cc = c.rows.reduce((a, r) => a + r["Consideration (₹)"], 0), mm = c.rows.reduce((a, r) => a + r["Guideline value (₹)"], 0); return mm ? +(100 * (cc / mm - 1)).toFixed(2) : null; })()} : {})}))), "Summary");
-    cats.forEach(c => X.utils.book_append_sheet(wb, sheet(c.rows), safe(c.label) + (u ? " " + u : "")));
-    X.writeFile(wb, `Indore_${C.file}_by_category${teh}.xlsx`);
+    sheets.push({name: "Summary", rows: cats.map(c => ({[CAT]: c.label, "Guideline locations": c.rows.length,
+      [A]: +c.rows.reduce((a, r) => a + r[A], 0).toFixed(2), ...Object.fromEntries((C.sums || []).map(t => [t, c.rows.reduce((a, r) => a + r[t], 0)])), ...(k === "value" ? {"Difference as % of GV": (() => { const cc = c.rows.reduce((a, r) => a + r["Consideration (₹)"], 0), mm = c.rows.reduce((a, r) => a + r["Guideline value (₹)"], 0); return mm ? +(100 * (cc / mm - 1)).toFixed(2) : null; })()} : {})}))});
+    cats.forEach(c => sheets.push({name: safe(c.label) + (u ? " " + u : ""), rows: c.rows}));
+    base = `Indore_${C.file}_by_category${teh}`;
   } else {
     const c = cats[+which];
-    X.utils.book_append_sheet(wb, sheet(c.rows), safe(c.label) + (u ? " " + u : ""));
-    X.writeFile(wb, `Indore_${C.file}_${safe(c.label).replace(/[%\s]+/g, "_").replace(/_+$/, "")}${u ? "_" + (u === "%" ? "pct" : u) : ""}${teh}.xlsx`);
+    sheets.push({name: safe(c.label) + (u ? " " + u : ""), rows: c.rows});
+    base = `Indore_${C.file}_${safe(c.label).replace(/[%\s]+/g, "_").replace(/_+$/, "")}${u ? "_" + (u === "%" ? "pct" : u) : ""}${teh}`;
   }
+  if (pdf) {
+    const enc = ENC[k], t = THEMES.find(x => x.key === k).t, title = typeof enc.title === "function" ? enc.title() : enc.title;
+    return pdfTables(`Indore Guideline Atlas: ${t}`, `${title} · ${state.teh ? "Tehsil " + state.teh : "All Indore district"} · ${which === "all" ? "all categories" : cats[+which].label}`,
+      sheets, base + ".pdf", `Indore Guideline Atlas · ${k === "value" || k === "sales" ? "Confidential: deed-level data" : "For official use"}`);
+  }
+  let X; try { X = await loadXLSX(); } catch (e) { alert("Could not load the Excel library. Check the internet connection and try again."); return; }
+  const wb = X.utils.book_new();
+  sheets.forEach((sh, i) => { const ws = X.utils.json_to_sheet(sh.rows.length ? sh.rows : [{[CAT]: "No guideline locations in this category"}]);
+    if (!(which === "all" && i === 0)) ws["!cols"] = (k === "tncp" ? [22, 40, 11, 16, 12, 18, 18, 18, 60] : k === "access" ? [28, 40, 11, 16, 34, 16, 18, 12] : k === "mpreg" ? [44, 40, 11, 16, 22, 22, 24, 14, 12, 12, 10, 10, 12, 40] : k === "value" ? [20, 40, 11, 16, 22, 22, 12, 18, 18, 18, 14, 14, 18] : C.gl ? [14, 40, 11, 16, 22, 22, 16, 12, 12, 10, 10, 14, 16, 18, 18] : [14, 40, 11, 16, 14, 14, 16, 26, 18, 12]).map(w => ({wch: w}));
+    X.utils.book_append_sheet(wb, ws, sh.name); });
+  X.writeFile(wb, base + ".xlsx");
 }
 function catPanel(k) {
   const c = inCats(k), sel = state.sel[k], u = CATS[k].unit(), U = !u ? "" : u === "%" ? "%" : " " + u, pal = palOf(ENC[k]);
-  return `<div class="sec">Highlight &amp; export to Excel by category</div><div class="opt">${c.map((x, i) => `<span class="chip ${sel === i ? "on" : ""}" data-act="ins-${k}-${i}" title="Highlight these ${x.rows.length} guideline locations on the map"><span class="sw swc" style="background:${css(pal[i])};display:inline-block;width:9px;height:9px;margin-right:4px;box-shadow:0 0 0 1px #fff"></span>${esc(x.label)}${U} (${fmt(x.rows.length)}) <span data-act="inx-${k}-${i}" title="Download this category as Excel" style="margin-left:4px;font-weight:700">⬇</span></span>`).join("")}</div>
-    <div class="opt"><span class="chip ${sel == null ? "on" : ""}" data-act="ins-${k}-none">Show all categories</span><span class="chip" data-act="inx-${k}-all">⬇ Excel: all categories (${fmt(c.reduce((a, x) => a + x.rows.length, 0))})</span></div>
-    <div class="small">Click a category to highlight it on the map and zoom to it; ⬇ downloads it as Excel. Categories match the map legend${state.teh ? " for " + esc(state.teh) : ""}.</div>`;
+  const F = state.expFmt === "pdf" ? "PDF" : "Excel";
+  return `<div class="sec">Highlight &amp; export to Excel / PDF by category</div>
+    <div class="opt"><span class="small" style="align-self:center">Download as</span><span class="chip ${state.expFmt === "pdf" ? "" : "on"}" data-act="fmt-xlsx">Excel</span><span class="chip ${state.expFmt === "pdf" ? "on" : ""}" data-act="fmt-pdf">PDF</span></div>
+    <div class="opt">${c.map((x, i) => `<span class="chip ${sel === i ? "on" : ""}" data-act="ins-${k}-${i}" title="Highlight these ${x.rows.length} guideline locations on the map"><span class="sw swc" style="background:${css(pal[i])};display:inline-block;width:9px;height:9px;margin-right:4px;box-shadow:0 0 0 1px #fff"></span>${esc(x.label)}${U} (${fmt(x.rows.length)}) <span data-act="inx-${k}-${i}" title="Download this category as ${F}" style="margin-left:4px;font-weight:700">⬇</span></span>`).join("")}</div>
+    <div class="opt"><span class="chip ${sel == null ? "on" : ""}" data-act="ins-${k}-none">Show all categories</span><span class="chip" data-act="inx-${k}-all">⬇ ${F}: all categories (${fmt(c.reduce((a, x) => a + x.rows.length, 0))})</span></div>
+    <div class="small">Click a category to highlight it on the map and zoom to it; ⬇ downloads it as ${F}. Categories match the map legend${state.teh ? " for " + esc(state.teh) : ""}.</div>`;
 }
 
 const THEMES = [
-  {key: "builtup", t: "Built-up change", src: "LULC 2024→25", body() {
+  {key: "builtup", t: "Built-up change", src: "LULC built-up change", body() {
     const s = D.stats.builtup, gl = visibleGl().filter(g => g.bu_in > 0).sort((a, b) => b.bu_in - a.bu_in);
-    return `<div class="kpis">${kpi(f1(s.ha) + " ha", "New built-up, 2024→25")}${kpi(fmt(s.n), "Change patches")}${kpi(fmt(s.gl_inside), "Guideline boundaries with built-up change")}${kpi((100 * s.ha / (D.stats.district_area_sqkm * 100)).toFixed(3) + "%", "Share of district area")}</div>
+    return `<div class="kpis">${kpi(f1(s.ha) + " ha", "New built-up area")}${kpi(fmt(s.n), "Change patches")}${kpi(fmt(s.gl_inside), "Guideline boundaries with built-up change")}${kpi((100 * s.ha / (D.stats.district_area_sqkm * 100)).toFixed(3) + "%", "Share of district area")}</div>
     <div class="sec">Converted from</div>${stack([{l: "Agriculture", v: s.by_from.Agriculture || 0, c: css("--s8")}, {l: "Wasteland", v: s.by_from.Wasteland || 0, c: css("--s7")}])}
     <div class="sec">Guideline locations with most new built-up (inside boundary)</div>${glList(gl.slice(0, 8), g => f1(g.bu_in) + " ha")}
     ${catPanel("builtup")}
@@ -920,6 +993,7 @@ $("#themes").addEventListener("click", e => {
   if (chip) {
     const a = chip.dataset.act;
     if (a.startsWith("inx-")) { const [, k, w] = a.split("-"); exportInside(k, w); return; }
+    if (a === "fmt-xlsx" || a === "fmt-pdf") { state.expFmt = a.slice(4); renderThemes(); return; }
     if (a.startsWith("ins-")) { const [, k, w] = a.split("-"), i = w === "none" ? null : +w; state.sel[k] = state.sel[k] === i ? null : i; renderThemes(); drawGl(); zoomSel(k); return; }
     if (a === "agri" || a.startsWith("sb-")) state.sel.sales = null;
     if (a === "agri") state.exclAgri = !state.exclAgri;
@@ -984,7 +1058,7 @@ function openDetail(g, fly) {
   const sec = (n, t, body) => `<div class="sec">${n}. ${t}</div>${body}`;
   const dl = rows => `<dl class="dl">${rows.map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join("")}</dl>`;
   if (g.lat != null) {
-    h += sec(1, "Built-up change", dl([["New built-up 2024→25 inside guideline boundary", g.bu_in == null ? "– (no boundary)" : f1(g.bu_in) + " ha"]]));
+    h += sec(1, "Built-up change", dl([["New built-up inside guideline boundary", g.bu_in == null ? "– (no boundary)" : f1(g.bu_in) + " ha"]]));
     const P_ = polyById.get(g.id)?.feature.properties;
     if (P_ && P_.tn) h += `<div class="sec">T&amp;CP approved layouts</div>` + dl([["Number of layouts", fmt(P_.tn)], ["Area of layouts", f1(P_.th) + " ha"]]);
     h += sec(2, "Diversion", dl([["Diverted area inside guideline boundary", g.div_in == null ? "– (no boundary)" : f1(g.div_in) + " ha"], ...(g.div_pc ? [["Diverted khasra parcels", fmt(g.div_pc)], ...Object.entries(g.div_lu || {}).sort().map(([c, v]) => [LU_NAME(c), f1(v) + " ha"])] : [])]));
@@ -1023,6 +1097,7 @@ $("#d-body").addEventListener("click", e => {
   const li = e.target.closest("[data-grp]"); if (li) { openDetail(D.glById.get(+li.dataset.grp)); return; }
   if (e.target.closest("[data-back]") && GROUP) openGroup(GROUP);
 });
+$("#d-pdf").onclick = () => profilePdf();
 $("#d-close").onclick = () => { $("#detail").classList.remove("open"); ringLayer.clearLayers(); };
 
 /* ---------------- header controls ---------------- */
